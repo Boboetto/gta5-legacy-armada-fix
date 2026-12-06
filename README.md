@@ -22,7 +22,7 @@ Tested on: **Retroid Pocket 6 (Snapdragon 8 Gen 2 / SM8550, Adreno 740, 12 GB RA
 | Armada profile: FEX **`default`**, `DXVK_FRAME_RATE=30`, `cores: big` | Multiblock and reduced x87 precision give a big speedup. The 30 fps cap gives steady frame pacing and less heat. |
 | Armada profile: `DISABLE_GAMESCOPE_WSI=1` | Makes the pause menu work in Game Mode. |
 | **`gta-tame`** user service | While `GTA5.exe` runs, it pins the Rockstar Launcher, Social Club and helpers to the LITTLE cores (0-2), leaving the big cores (3-7) to the game. Their priority is left unchanged. |
-| Optional **12 GB swapfile** (`--swap`) | Lower priority than zram. Idle launcher pages go there instead of the game getting OOM-killed. |
+| Optional **6 GB swapfile** (`--swap`) | Lower priority than zram. Idle launcher pages go there instead of the game getting OOM-killed. |
 
 ## Install
 
@@ -67,7 +67,7 @@ Fa partire **GTA V Legacy (Steam)** su ArmadaOS e lo fa girare a 30 fps stabili.
 
 **Cosa sistema:**
 1. **Crash all'avvio** (`0xC000001D` in `dxgi.dll`). La DXGI ARM64 di Proton riceve gli hook x86 del gioco e dell'overlay Rockstar e va in crash. La soluzione è usare la DXVK **x86_64** di Proton nella cartella del gioco.
-2. **Caricamento infinito o chiusura per memoria esaurita.** Il launcher e Social Club emulati occupano circa 5 GB. La soluzione è un file di swap da 12 GB (opzionale, `--swap`).
+2. **Caricamento infinito o chiusura per memoria esaurita.** Il launcher e Social Club emulati occupano circa 5 GB. La soluzione è un file di swap da 6 GB (opzionale, `--swap`).
 3. **Pochi fps.** La soluzione è il profilo FEX `default` con limite a 30 fps, più `gta-tame`, che sposta il launcher sui core piccoli.
 4. **Menu pausa bloccato in Game Mode.** La soluzione è `DISABLE_GAMESCOPE_WSI=1`.
 
