@@ -1,0 +1,17 @@
+#!/bin/bash
+# Sposta launcher/Social Club di Rockstar (Chromium emulato) sui core LITTLE (0-2)
+# senza toccare la priorità, lasciando i core big (3-7) a GTA5.exe.
+PAT='SocialClubHelper.exe|Launcher.exe|RockstarService.exe|RockstarErrorHandler.exe|PlayGTAV.exe|GTA5_BE.exe|steam.exe'
+declare -A done_pids
+while true; do
+  if pgrep -x GTA5.exe >/dev/null; then
+    for p in $(pgrep -f "$PAT"); do
+      [ -n "${done_pids[$p]}" ] && continue
+      taskset -a -p -c 0-2 "$p" >/dev/null 2>&1
+      done_pids[$p]=1
+    done
+  else
+    done_pids=()
+  fi
+  sleep 5
+done

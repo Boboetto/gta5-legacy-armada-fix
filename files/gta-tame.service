@@ -1,0 +1,10 @@
+[Unit]
+Description=Sposta i processi Rockstar launcher/Social Club sui core LITTLE durante GTA V
+
+[Service]
+ExecStart=%h/.local/bin/gta-tame
+Restart=always
+Nice=10
+
+[Install]
+WantedBy=default.target
