@@ -4,7 +4,7 @@
 # - Applies a faster Armada per-game profile (FEX "default", 30 fps cap, big cores,
 #   gamescope WSI layer off so the pause menu works in Game Mode)
 # - Installs gta-tame (moves Rockstar Launcher / Social Club to LITTLE cores)
-# - Optional: adds a 12 GB swapfile (--swap)
+# - Optional: adds a 6 GB swapfile (--swap)
 set -euo pipefail
 
 APPID=271590
@@ -73,8 +73,8 @@ if [ $DO_SWAP = 1 ]; then
   if swapon --show=NAME --noheadings | grep -q '^/var/swapfile$'; then
     say "Swapfile already active."
   else
-    say "Creating 12 GB swapfile at /var/swapfile (sudo)…"
-    sudo btrfs filesystem mkswapfile --size 12g /var/swapfile
+    say "Creating 6 GB swapfile at /var/swapfile (sudo)…"
+    sudo btrfs filesystem mkswapfile --size 6g /var/swapfile
     sudo tee /etc/systemd/system/var-swapfile.swap >/dev/null <<'EOF'
 [Unit]
 Description=Swapfile for GTA V and other heavy emulated games
