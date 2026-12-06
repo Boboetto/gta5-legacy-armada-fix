@@ -1,7 +1,8 @@
 #!/bin/bash
 # GTA V Legacy fix for ArmadaOS (Snapdragon / FEX / Proton ARM64)
 # - Fixes the startup crash (0xC000001D illegal instruction in dxgi.dll)
-# - Applies a faster Armada per-game profile (FEX "default", 30 fps cap, big cores)
+# - Applies a faster Armada per-game profile (FEX "default", 30 fps cap, big cores,
+#   gamescope WSI layer off so the pause menu works in Game Mode)
 # - Installs gta-tame (moves Rockstar Launcher / Social Club to LITTLE cores)
 # - Optional: adds a 12 GB swapfile (--swap)
 set -euo pipefail
@@ -51,7 +52,7 @@ data["games"][appid] = {
     "cores": "big",
     "nice": 0,
     "fexProfile": "default",
-    "env": {"DXVK_FRAME_RATE": "30"},
+    "env": {"DXVK_FRAME_RATE": "30", "DISABLE_GAMESCOPE_WSI": "1"},
 }
 os.makedirs(os.path.dirname(path), exist_ok=True)
 with open(path, "w", encoding="utf-8") as f:
