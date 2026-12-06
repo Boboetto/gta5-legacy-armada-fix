@@ -39,7 +39,7 @@ Recommended in-game settings: 1280×720, Texture Quality Normal, most other sett
 ### Measured (Retroid Pocket 6, Game Mode, 5 min of gameplay)
 - 30 fps cap holding, "very smooth" in play (the device has no reliable fps counter under Armada, so this is subjective)
 - SoC max temperature 69–72 °C on Balanced + `medium` underclock, with the stock fan curve
-- 1.2–2.5 GB of RAM still available and about 17 GB of swap free, with no crashes and no OOM kills
+- 1.2–2.5 GB of RAM still available, with no crashes and no OOM kills
 
 ### Things that did *not* help
 - FEX with `MemcpySetTSOEnabled=1` (alone or with `VectorTSOEnabled=1`): the game hung forever on "Loading Story Mode" (2 out of 2 tries). With `default` it loaded 5 out of 5 times.
