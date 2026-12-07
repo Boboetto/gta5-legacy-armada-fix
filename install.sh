@@ -4,7 +4,7 @@
 # - Applies a faster Armada per-game profile (FEX "default", 30 fps cap, big cores,
 #   gamescope WSI layer off so the pause menu works in Game Mode)
 # - Installs gta-tame (moves Rockstar Launcher / Social Club to LITTLE cores)
-# - Optional: adds a 6 GB swapfile (--swap)
+# - Optional (--swap): 12 GB disk swapfile + smaller zram (4 GB) so GTA keeps more real RAM
 set -euo pipefail
 
 APPID=271590
@@ -70,11 +70,30 @@ systemctl --user enable --now gta-tame.service
 
 # 5. Optional swapfile
 if [ $DO_SWAP = 1 ]; then
-  if swapon --show=NAME --noheadings | grep -q '^/var/swapfile$'; then
-    say "Swapfile already active."
+  # Smaller zram: Armada's default zram (= RAM size) can hold ~4 GB of real RAM with the
+  # launcher's idle pages, starving GTA's texture streaming. Cold pages go to disk instead.
+  if ! grep -q 'gta5-legacy-armada-fix' /etc/systemd/zram-generator.conf 2>/dev/null; then
+    say "Setting zram to 4 GB (sudo, active after reboot)…"
+    [ -f /etc/systemd/zram-generator.conf ] && sudo cp /etc/systemd/zram-generator.conf /etc/systemd/zram-generator.conf.bak
+    sudo tee /etc/systemd/zram-generator.conf >/dev/null <<'EOF'
+# gta5-legacy-armada-fix: smaller zram so GTA V keeps more real RAM;
+# cold pages go to the disk swapfile (/var/swapfile). Original: zram-generator.conf.bak
+[zram0]
+zram-size = 4096
+zram-resident-limit = 2048
+compression-algorithm = zstd
+swap-priority = 100
+fs-type = swap
+EOF
+    NEED_REBOOT=1
+  fi
+  if swapon --show=NAME,SIZE --noheadings --bytes | awk '$1=="/var/swapfile" && $2>=12000000000{f=1} END{exit !f}'; then
+    say "12 GB swapfile already active."
   else
-    say "Creating 6 GB swapfile at /var/swapfile (sudo)…"
-    sudo btrfs filesystem mkswapfile --size 6g /var/swapfile
+    say "Creating 12 GB swapfile at /var/swapfile (sudo)…"
+    sudo systemctl stop var-swapfile.swap 2>/dev/null || sudo swapoff /var/swapfile 2>/dev/null || true
+    sudo rm -f /var/swapfile
+    sudo btrfs filesystem mkswapfile --size 12g /var/swapfile
     sudo tee /etc/systemd/system/var-swapfile.swap >/dev/null <<'EOF'
 [Unit]
 Description=Swapfile for GTA V and other heavy emulated games
@@ -92,4 +111,5 @@ EOF
 fi
 
 say "Done! Launch GTA V Legacy from Steam (Game Mode recommended)."
+[ "${NEED_REBOOT:-0}" = 1 ] && echo "    ⚠️  Reboot once so the new zram size takes effect."
 [ $DO_SWAP = 0 ] && echo "    Tip: on 12 GB devices run './install.sh --swap' to avoid out-of-memory kills during loading."
