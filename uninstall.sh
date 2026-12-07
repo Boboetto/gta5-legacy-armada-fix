@@ -24,4 +24,12 @@ if os.path.exists(path):
             json.dump(data, f, indent=2)
         print("  removed GTA V profile from", path)
 PY
+if grep -q 'gta5-legacy-armada-fix' /etc/systemd/zram-generator.conf 2>/dev/null; then
+  if [ -f /etc/systemd/zram-generator.conf.bak ]; then
+    sudo mv /etc/systemd/zram-generator.conf.bak /etc/systemd/zram-generator.conf
+  else
+    sudo rm -f /etc/systemd/zram-generator.conf
+  fi
+  echo "  restored original zram settings (active after reboot)"
+fi
 echo "Uninstalled. (Swapfile, if created: sudo systemctl disable --now var-swapfile.swap && sudo rm /var/swapfile)"
