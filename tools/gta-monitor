@@ -1,0 +1,68 @@
+#!/bin/bash
+# gta-monitor: registra temperature, clock GPU, RAM/swap, stato di GTA5.exe e
+# possibili blocchi durante una sessione di gioco. Uso:
+#   ./gta-monitor [secondi_intervallo]      (default 5, Ctrl+C per fermare)
+# Scrive un CSV in ~/gta-monitor-AAAAMMGG-HHMM.csv e alla fine stampa un riepilogo.
+INT=${1:-5}
+OUT="$HOME/gta-monitor-$(date +%Y%m%d-%H%M).csv"
+GPU_DEV=$(ls -d /sys/class/devfreq/*gpu* /sys/class/devfreq/*kgsl* 2>/dev/null | head -1)
+
+maxtemp() { # temperatura massima tra tutte le thermal zone, in °C
+  local m=0 t
+  for z in /sys/class/thermal/thermal_zone*/temp; do
+    t=$(cat "$z" 2>/dev/null) || continue
+    [ "$t" -gt 200000 ] 2>/dev/null && continue
+    [ "$t" -gt "$m" ] 2>/dev/null && m=$t
+  done
+  echo $((m/1000))
+}
+gputemp() {
+  local z t
+  for z in /sys/class/thermal/thermal_zone*; do
+    grep -qiE 'gpu' "$z/type" 2>/dev/null || continue
+    t=$(cat "$z/temp" 2>/dev/null) && echo $((t/1000)) && return
+  done; echo NA
+}
+mhz() { local f=$(cat "$GPU_DEV/$1" 2>/dev/null); [ -n "$f" ] && echo $((f/1000000)) || echo NA; }
+
+echo "time,elapsed_s,soc_max_c,gpu_c,gpu_cur_mhz,gpu_max_mhz,mem_avail_mb,swap_used_mb,gta_pid,gta_state,gta_cpu_pct,fsync,stall_s" > "$OUT"
+echo "Logging su $OUT ogni ${INT}s. GPU devfreq: ${GPU_DEV:-non trovato}. Ctrl+C per fermare."
+start=$(date +%s); last_ticks=0; stall=0; peak=0; hangs=0; deaths=0; seen=0; prev_pid=""
+HZ=$(getconf CLK_TCK)
+summary() {
+  echo; echo "=== Riepilogo ($(( ($(date +%s)-start)/60 )) min) ==="
+  echo "SoC max: ${peak} °C | blocchi sospetti (>=15s senza CPU): $hangs | GTA5.exe terminato/riavviato: $deaths"
+  echo "OOM kill nel log del kernel:"; (journalctl -k --since "@$start" 2>/dev/null || dmesg 2>/dev/null) | grep -iE 'out of memory|oom-kill|killed process' | tail -5
+  echo "CSV: $OUT"; exit 0
+}
+trap summary INT TERM
+while true; do
+  now=$(date +%s); el=$((now-start))
+  st=$(maxtemp); [ "$st" -gt "$peak" ] && peak=$st
+  ma=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
+  sw=$(awk '/SwapTotal/{t=$2}/SwapFree/{f=$2}END{print int((t-f)/1024)}' /proc/meminfo)
+  pid=$(pgrep -x GTA5.exe | head -1)
+  state=NA; cpu=NA; fs=NA
+  if [ -n "$pid" ]; then
+    seen=1
+    [ -n "$prev_pid" ] && [ "$pid" != "$prev_pid" ] && deaths=$((deaths+1))
+    state=$(awk '{print $3}' /proc/$pid/stat 2>/dev/null)
+    ticks=$(awk '{print $14+$15}' /proc/$pid/stat 2>/dev/null)
+    [ "$last_ticks" -gt 0 ] && cpu=$(( (ticks-last_ticks)*100/HZ/INT ))
+    if [ "$last_ticks" -gt 0 ] && [ $((ticks-last_ticks)) -lt $((HZ/10)) ]; then
+      stall=$((stall+INT)); if [ $stall -ge 15 ] && [ $((stall-INT)) -lt 15 ]; then hangs=$((hangs+1)); fi
+    else stall=0; fi
+    last_ticks=$ticks
+    if tr '\0' '\n' < /proc/$pid/environ 2>/dev/null | grep -q '^PROTON_NO_FSYNC=1'; then fs=off
+    elif tr '\0' '\n' < /proc/$pid/environ 2>/dev/null | grep -q '^WINEFSYNC=1'; then fs=on
+    else fs=unknown; fi
+    prev_pid=$pid
+  else
+    [ $seen = 1 ] && [ -n "$prev_pid" ] && deaths=$((deaths+1)); prev_pid=""; last_ticks=0; stall=0
+  fi
+  line="$(date +%H:%M:%S),$el,$st,$(gputemp),$(mhz cur_freq),$(mhz max_freq),$ma,$sw,${pid:-},$state,$cpu,$fs,$stall"
+  echo "$line" >> "$OUT"
+  printf '\r%s  SoC %s°C  GPU %s/%s MHz  RAM libera %s MB  GTA %s cpu %s%% fsync %s  ' \
+    "$(date +%H:%M:%S)" "$st" "$(mhz cur_freq)" "$(mhz max_freq)" "$ma" "${state}" "$cpu" "$fs"
+  sleep "$INT"
+done
