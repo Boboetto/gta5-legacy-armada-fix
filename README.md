@@ -39,13 +39,25 @@ Story Mode only. GTA Online does not work on Linux (BattlEye, Rockstar's choice)
 - **`gta-boost`** system service ([`files/gta-boost`](files/gta-boost)): while `GTA5.exe` runs it keeps the GPU at 550 MHz and the governor on schedutil, then sets the GPU back to auto when GTA exits; it also enables 64 KB mTHP
 - `--swap`: 12 GB `/var/swapfile` + 4 GB zram (needs one reboot)
 
-## Install
+## Install (one command)
+
+1. Install **GTA V Legacy** from Steam, launch it once (Steam downloads Proton 11.0 ARM64), then close it.
+2. In Desktop Mode open **Konsole** and paste:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Boboetto/gta5-legacy-armada-fix/main/get.sh | bash
+```
+
+It asks for your password (for the system settings), then sets up everything. Reboot once at the end. Running it again later updates and re-applies the fix.
+
+<details><summary>Manual install</summary>
 
 ```bash
 git clone https://github.com/Boboetto/gta5-legacy-armada-fix
 cd gta5-legacy-armada-fix
 ./install.sh --swap     # drop --swap if you already have enough swap
 ```
+</details>
 
 Keep the launch options Armada sets (`/usr/libexec/armada/armada-game-launch %command%`) and **Proton 11.0 (ARM64)**.
 
@@ -84,7 +96,8 @@ Fa partire **GTA V Legacy (Steam)** su ArmadaOS (testato su Retroid Pocket 6, 12
 - **Menu pausa bloccato in Game Mode** → `DISABLE_GAMESCOPE_WSI=1`.
 - **Poliziotti assenti nel prologo** → Varietà popolazione 1,0.
 
-Installazione: `./install.sh --swap`. Disinstallazione: `./uninstall.sh`. Se Steam "verifica i file", rilancia `./install.sh`.
+Installazione (un comando, da Konsole in modalità desktop, dopo aver avviato GTA una volta da Steam):
+`curl -fsSL https://raw.githubusercontent.com/Boboetto/gta5-legacy-armada-fix/main/get.sh | bash`, poi riavvia. Disinstallazione: `./uninstall.sh`. Se Steam "verifica i file", rilancia `./install.sh`.
 
 ## License
 
