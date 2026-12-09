@@ -1,10 +1,12 @@
 #!/bin/bash
-# GTA V Legacy fix for ArmadaOS (Snapdragon / FEX / Proton ARM64)
-# - Fixes the startup crash (0xC000001D illegal instruction in dxgi.dll)
-# - Applies a faster Armada per-game profile (FEX "default", 30 fps cap, big cores,
-#   gamescope WSI layer off so the pause menu works in Game Mode)
-# - Installs gta-tame (moves Rockstar Launcher / Social Club to LITTLE cores)
-# - Optional (--swap): 12 GB disk swapfile + smaller zram (4 GB) so GTA keeps more real RAM
+# GTA V Legacy fix for ArmadaOS (Snapdragon / FEX / Proton ARM64) — v2
+# - Fixes the startup crash (0xC000001D illegal instruction in dxgi.dll): x86_64 DXVK in the game folder
+# - dxvk.conf: caps the reported VRAM (stops RAM exhaustion) + CPU-friendly DXVK options
+# - Armada per-game profile: server-side Wine sync (no streaming freezes), FEX "fast",
+#   30 fps cap, gamescope WSI off (pause menu works in Game Mode)
+# - Balanced power profile: cpu_underclock = medium, governor schedutil
+# - gta-boost system service: while GTA runs, GPU capped at 550 MHz (cooler, same fps); 64K mTHP
+# - Optional (--swap): 12 GB disk swapfile + zram reduced to 4 GB
 set -euo pipefail
 
 APPID=271590
@@ -12,6 +14,7 @@ DO_SWAP=0
 [ "${1:-}" = "--swap" ] && DO_SWAP=1
 
 STEAM="$HOME/.local/share/Steam"
+SRC="$(cd "$(dirname "$0")" && pwd)/files"
 say() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 
@@ -26,17 +29,19 @@ done
 [ -n "$GAME_DIR" ] && [ -f "$GAME_DIR/GTA5.exe" ] || die "GTA V Legacy (appid $APPID) not found in your Steam libraries."
 say "Game folder: $GAME_DIR"
 
-# 2. Copy the x86_64 DXVK dxgi/d3d11 from an installed ARM64 Proton into the game folder
+# 2. x86_64 DXVK dxgi/d3d11 from an installed ARM64 Proton + dxvk.conf
 PROTON=""
 for p in "$STEAM/steamapps/common/Proton 11.0 (ARM64)" "$STEAM/steamapps/common/Proton Experimental (ARM64)" "$STEAM"/steamapps/common/Proton*ARM64*; do
   [ -f "$p/files/lib/wine/dxvk/x86_64-windows/dxgi.dll" ] && { PROTON="$p"; break; }
 done
 [ -n "$PROTON" ] || die "No ARM64 Proton with x86_64 DXVK found. Install 'Proton 11.0 (ARM64)' from Steam first."
 say "Using DXVK from: $PROTON"
+chmod u+w "$GAME_DIR/dxgi.dll" "$GAME_DIR/d3d11.dll" 2>/dev/null || true
 cp -v "$PROTON/files/lib/wine/dxvk/x86_64-windows/dxgi.dll" "$PROTON/files/lib/wine/dxvk/x86_64-windows/d3d11.dll" "$GAME_DIR/"
+cp -v "$SRC/dxvk.conf" "$GAME_DIR/dxvk.conf"
 
-# 3. Armada per-game profile (needs root: /etc/armada/game-tweaks.json)
-say "Writing Armada game profile (sudo)…"
+# 3. Armada per-game profile + Balanced power profile (root)
+say "Writing Armada game profile and power profile (sudo)…"
 sudo python3 -I - "$APPID" <<'PY'
 import json, os, sys
 appid = sys.argv[1]
@@ -49,29 +54,49 @@ data.setdefault("games", {})
 data.setdefault("global", {})
 data["games"][appid] = {
     "name": "Grand Theft Auto V Legacy",
-    "cores": "big",
+    "cores": "all",
     "nice": 0,
-    "fexProfile": "default",
-    "env": {"DXVK_FRAME_RATE": "30", "DISABLE_GAMESCOPE_WSI": "1"},
+    "fexProfile": "fast",
+    "env": {
+        "DXVK_FRAME_RATE": "30",
+        "DISABLE_GAMESCOPE_WSI": "1",
+        "PROTON_NO_NTSYNC": "1",
+        "PROTON_NO_FSYNC": "1",
+    },
 }
 os.makedirs(os.path.dirname(path), exist_ok=True)
 with open(path, "w", encoding="utf-8") as f:
     json.dump(data, f, indent=2)
 print("  ok:", path)
+
+# Balanced profile: medium underclock + schedutil (keeps the user's other keys)
+import configparser
+pp = "/etc/armada/power-profiles.conf"
+cp = configparser.ConfigParser()
+cp.read(pp)
+if not cp.has_section("profile.balanced"):
+    cp.add_section("profile.balanced")
+cp.set("profile.balanced", "cpu_underclock", "medium")
+cp.set("profile.balanced", "cpu_governor", "schedutil")
+with open(pp, "w") as f:
+    cp.write(f)
+print("  ok:", pp)
 PY
+armada-power reload >/dev/null 2>&1 || true
 
-# 4. gta-tame user service
-say "Installing gta-tame user service…"
-SRC="$(cd "$(dirname "$0")" && pwd)/files"
-install -Dm755 "$SRC/gta-tame" "$HOME/.local/bin/gta-tame"
-install -Dm644 "$SRC/gta-tame.service" "$HOME/.config/systemd/user/gta-tame.service"
-systemctl --user daemon-reload
-systemctl --user enable --now gta-tame.service
+# 4. gta-boost system service (GPU cap while GTA runs, 64K mTHP)
+say "Installing gta-boost service (sudo)…"
+sudo install -Dm755 "$SRC/gta-boost" /etc/gta-boost/gta-boost
+sudo install -Dm644 "$SRC/gta-boost.service" /etc/systemd/system/gta-boost.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now gta-boost.service
 
-# 5. Optional swapfile
+# Old user service from v1, if present
+systemctl --user disable --now gta-tame.service 2>/dev/null || true
+rm -f "$HOME/.local/bin/gta-tame" "$HOME/.config/systemd/user/gta-tame.service"
+
+# 5. Optional swap tuning
 if [ $DO_SWAP = 1 ]; then
-  # Smaller zram: Armada's default zram (= RAM size) can hold ~4 GB of real RAM with the
-  # launcher's idle pages, starving GTA's texture streaming. Cold pages go to disk instead.
   if ! grep -q 'gta5-legacy-armada-fix' /etc/systemd/zram-generator.conf 2>/dev/null; then
     say "Setting zram to 4 GB (sudo, active after reboot)…"
     [ -f /etc/systemd/zram-generator.conf ] && sudo cp /etc/systemd/zram-generator.conf /etc/systemd/zram-generator.conf.bak
@@ -110,6 +135,8 @@ EOF
   fi
 fi
 
-say "Done! Launch GTA V Legacy from Steam (Game Mode recommended)."
+say "Done! Launch GTA V Legacy from Steam."
+echo "    In-game: 1280x720 or 1920x1080, DirectX 11, textures Normal, FXAA on, grass/distance low,"
+echo "    Population Variety 1.0, 'Ignore suggested limits' OFF. See README for the full list."
 [ "${NEED_REBOOT:-0}" = 1 ] && echo "    ⚠️  Reboot once so the new zram size takes effect."
-[ $DO_SWAP = 0 ] && echo "    Tip: on 12 GB devices run './install.sh --swap' to avoid out-of-memory kills during loading."
+[ $DO_SWAP = 0 ] && echo "    Tip: on 12 GB devices run './install.sh --swap' to avoid out-of-memory freezes."

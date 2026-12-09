@@ -1,0 +1,11 @@
+[Unit]
+Description=GTA V helper: GPU cap 550 MHz + schedutil while GTA runs, 64K mTHP
+After=armada-powerd.service
+
+[Service]
+ExecStart=/etc/gta-boost/gta-boost
+Restart=always
+Nice=5
+
+[Install]
+WantedBy=multi-user.target
