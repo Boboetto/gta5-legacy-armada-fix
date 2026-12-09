@@ -3,7 +3,7 @@
 # - Fixes the startup crash (0xC000001D illegal instruction in dxgi.dll): x86_64 DXVK in the game folder
 # - dxvk.conf: caps the reported VRAM (stops RAM exhaustion) + CPU-friendly DXVK options
 # - Armada per-game profile: server-side Wine sync (no streaming freezes), FEX "fast",
-#   30 fps cap, gamescope WSI off (pause menu works in Game Mode)
+#   30 fps cap
 # - Balanced power profile: cpu_underclock = medium, governor schedutil
 # - gta-boost system service: while GTA runs, GPU capped at 550 MHz (cooler, same fps); 64K mTHP
 # - Optional (--swap): 12 GB disk swapfile + zram reduced to 4 GB
@@ -64,7 +64,6 @@ data["games"][appid] = {
     "fexProfile": "fast",
     "env": {
         "DXVK_FRAME_RATE": "30",
-        "DISABLE_GAMESCOPE_WSI": "1",
         "PROTON_NO_NTSYNC": "1",
         "PROTON_NO_FSYNC": "1",
         # FEX caps its translated-code disk cache at 1 GiB and then STOPS caching:
@@ -72,6 +71,7 @@ data["games"][appid] = {
         "FEX_DISKCACHEMAXFILESIZE": "4294967296",
     },
 }
+old_env.pop("DISABLE_GAMESCOPE_WSI", None)  # v2.2 and older; no longer needed (black screen on exit)
 data["games"][appid]["env"] = {**old_env, **data["games"][appid]["env"]}
 os.makedirs(os.path.dirname(path), exist_ok=True)
 with open(path, "w", encoding="utf-8") as f:

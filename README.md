@@ -26,14 +26,14 @@ Story Mode only. GTA Online does not work on Linux (BattlEye, Rockstar's choice)
 | Too hot (75–80 °C) | CPU at stock clocks / governor stuck on `performance`; the GPU at 680 MHz adds heat but no fps | `medium` underclock + schedutil, GPU capped at 550 MHz while GTA runs (`gta-boost`) |
 | Big fps dips in every new area, every session | FEX caps its translated-code disk cache at **1 GiB** (`DiskCacheMaxFileSize`) and then stops caching. GTA hits it, so new code is re-translated each time. | `FEX_DISKCACHEMAXFILESIZE=4294967296` (4 GiB). It gets better over sessions as the cache fills. |
 | Anti-tamper code is expensive to emulate | GTA5.exe is self-modifying (protection), and FEX keeps checking/re-translating it | `SMCChecks: none` **for GTA5.exe only** via Proton's `files/share/fex-emu/AppConfig/GTA5.exe.json`. Setting `FEX_SMCCHECKS=none` globally crashes the Rockstar Launcher (Chromium JIT). |
-| Pause menu stuck in Game Mode | gamescope WSI layer | `DISABLE_GAMESCOPE_WSI=1` |
+| Black screen in Game Mode after closing the game | `DISABLE_GAMESCOPE_WSI=1` (used in v1–v2.2 for an old pause-menu freeze) | Removed: with the current setup the pause menu works with gamescope's WSI layer on |
 | Out-of-memory kills while loading | Rockstar Launcher + Social Club (emulated Chromium) use ~5 GB; zram (= RAM size) holds ~4 GB of real RAM | `--swap`: 12 GB disk swapfile + zram reduced to 4 GB |
 | Prologue police don't spawn | Population Variety at 0.5 | Population Variety 1.0 |
 
 ## What `install.sh` does
 
 - copies Proton's x86_64 DXVK + [`files/dxvk.conf`](files/dxvk.conf) into the game folder (VRAM cap, 2 shader-compiler threads, `relaxedBarriers`, `cachedDynamicResources`)
-- Armada profile in `/etc/armada/game-tweaks.json`: FEX `fast`, all cores, `DXVK_FRAME_RATE=30`, `DISABLE_GAMESCOPE_WSI=1`, `PROTON_NO_NTSYNC=1`, `PROTON_NO_FSYNC=1`
+- Armada profile in `/etc/armada/game-tweaks.json`: FEX `fast`, all cores, `DXVK_FRAME_RATE=30`, `PROTON_NO_NTSYNC=1`, `PROTON_NO_FSYNC=1`
 - `FEX_DISKCACHEMAXFILESIZE=4294967296` in the profile, and `AppConfig/GTA5.exe.json` with `SMCChecks: none` inside Proton ARM64 (GTA only)
 - Balanced power profile: `cpu_underclock = medium` (big cores 2.05 GHz) with the prime core at 2.48 GHz, `cpu_governor = schedutil`
 - **`gta-boost`** system service ([`files/gta-boost`](files/gta-boost)): while `GTA5.exe` runs it keeps the GPU at 550 MHz and the governor on schedutil, then sets the GPU back to auto when GTA exits; it also enables 64 KB mTHP
@@ -93,7 +93,7 @@ Fa partire **GTA V Legacy (Steam)** su ArmadaOS (testato su Retroid Pocket 6, 12
 - **Calore** → CPU `medium` + governor schedutil, GPU limitata a 550 MHz durante il gioco dal servizio `gta-boost` (stessi fps, meno gradi).
 - **Cali di fps in ogni zona nuova** → la cache del codice tradotto di FEX era limitata a 1 GB e poi smetteva di salvare: alzata a 4 GB (`FEX_DISKCACHEMAXFILESIZE`). Migliora di sessione in sessione.
 - **Protezione anti-manomissione costosa sotto emulazione** → `SMCChecks: none` **solo per GTA5.exe** (file `AppConfig/GTA5.exe.json` di Proton). Non globale: farebbe crashare il launcher.
-- **Menu pausa bloccato in Game Mode** → `DISABLE_GAMESCOPE_WSI=1`.
+- **Schermo nero in Game Mode dopo aver chiuso il gioco** → tolto `DISABLE_GAMESCOPE_WSI` (con la configurazione attuale il menu pausa funziona anche senza).
 - **Poliziotti assenti nel prologo** → Varietà popolazione 1,0.
 
 Installazione (un comando, da Konsole in modalità desktop, dopo aver avviato GTA una volta da Steam):
