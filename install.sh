@@ -55,6 +55,8 @@ if os.path.exists(path):
         data = json.load(f)
 data.setdefault("games", {})
 data.setdefault("global", {})
+# keep env vars the user added before (e.g. DXVK_HUD=fps); ours take precedence
+old_env = data["games"].get(appid, {}).get("env", {})
 data["games"][appid] = {
     "name": "Grand Theft Auto V Legacy",
     "cores": "all",
@@ -70,6 +72,7 @@ data["games"][appid] = {
         "FEX_DISKCACHEMAXFILESIZE": "4294967296",
     },
 }
+data["games"][appid]["env"] = {**old_env, **data["games"][appid]["env"]}
 os.makedirs(os.path.dirname(path), exist_ok=True)
 with open(path, "w", encoding="utf-8") as f:
     json.dump(data, f, indent=2)
