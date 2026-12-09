@@ -1,17 +1,21 @@
 #!/bin/bash
-# Reverts install.sh (the swapfile is left in place; remove it manually if you want).
+# Reverts install.sh. The swapfile is left in place (see the last line to remove it).
 set -uo pipefail
 APPID=271590
 STEAM="$HOME/.local/share/Steam"
 
 for lib in $(grep -oP '"path"\s*"\K[^"]+' "$STEAM/steamapps/libraryfolders.vdf"); do
   d="$lib/steamapps/common/Grand Theft Auto V"
-  [ -f "$d/GTA5.exe" ] && rm -fv "$d/dxgi.dll" "$d/d3d11.dll"
+  [ -f "$d/GTA5.exe" ] && rm -fv "$d/dxgi.dll" "$d/d3d11.dll" "$d/dxvk.conf"
 done
 
+sudo systemctl disable --now gta-boost.service 2>/dev/null
+sudo rm -fv /etc/systemd/system/gta-boost.service /etc/gta-boost/gta-boost
+sudo systemctl daemon-reload
+armada-power gpu-auto >/dev/null 2>&1
+
 systemctl --user disable --now gta-tame.service 2>/dev/null
-rm -fv "$HOME/.local/bin/gta-tame" "$HOME/.config/systemd/user/gta-tame.service"
-systemctl --user daemon-reload
+rm -f "$HOME/.local/bin/gta-tame" "$HOME/.config/systemd/user/gta-tame.service"
 
 sudo python3 -I - "$APPID" <<'PY'
 import json, os, sys
@@ -24,6 +28,7 @@ if os.path.exists(path):
             json.dump(data, f, indent=2)
         print("  removed GTA V profile from", path)
 PY
+
 if grep -q 'gta5-legacy-armada-fix' /etc/systemd/zram-generator.conf 2>/dev/null; then
   if [ -f /etc/systemd/zram-generator.conf.bak ]; then
     sudo mv /etc/systemd/zram-generator.conf.bak /etc/systemd/zram-generator.conf
@@ -32,4 +37,5 @@ if grep -q 'gta5-legacy-armada-fix' /etc/systemd/zram-generator.conf 2>/dev/null
   fi
   echo "  restored original zram settings (active after reboot)"
 fi
-echo "Uninstalled. (Swapfile, if created: sudo systemctl disable --now var-swapfile.swap && sudo rm /var/swapfile)"
+echo "Uninstalled. The Balanced power profile keeps medium/schedutil; change it in Armada if you like."
+echo "Swapfile, if created: sudo systemctl disable --now var-swapfile.swap && sudo rm /var/swapfile"

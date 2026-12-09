@@ -1,0 +1,21 @@
+#!/bin/bash
+# gta-boost: automatic tweaks for GTA V Legacy on ArmadaOS (Snapdragon handhelds)
+# - at boot: 64 KB multi-size transparent huge pages (helps FEX-generated code)
+# - while GTA5.exe runs: GPU capped at 550 MHz (the CPU is the bottleneck), CPU governor schedutil
+# - when GTA exits: GPU back to automatic
+GPU_MHZ=550
+echo always > /sys/kernel/mm/transparent_hugepage/hugepages-64kB/enabled 2>/dev/null
+on=0
+while true; do
+  if pgrep -x GTA5.exe >/dev/null; then
+    if [ $on = 0 ] || armada-power status 2>/dev/null | grep -q '^gpu_level=auto'; then
+      armada-power gpu-manual $GPU_MHZ >/dev/null 2>&1
+      busctl --system set-property org.armada.Power /org/armada/Power org.armada.Power1 CpuScalingGovernor s schedutil 2>/dev/null
+      on=1
+    fi
+  elif [ $on = 1 ]; then
+    armada-power gpu-auto >/dev/null 2>&1
+    on=0
+  fi
+  sleep 3
+done
