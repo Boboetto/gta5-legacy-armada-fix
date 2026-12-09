@@ -10,7 +10,7 @@ Tested on: **Retroid Pocket 6 (Snapdragon 8 Gen 2 / SM8550, Adreno 740, 12 GB RA
 
 | Config | fps | SoC temp | Power | Freezes |
 |---|---|---|---|---|
-| **Stable (default)**: server-side Wine sync | ~15–20, dips to 13 when driving fast | ~55–65 °C | ~5 W (≈4 h battery) | none seen |
+| **Stable (default)**: server-side Wine sync + FEX tweaks | **~16–27** (720p, medium-high) | ~62–67 °C, short peaks 72 | ~5–6 W (≈4 h battery) | none seen |
 | Fast: fsync | ~25–31 | ~70–80 °C | ~8–10 W | **yes**, after 3–30 min (see Known issue) |
 
 Story Mode only. GTA Online does not work on Linux (BattlEye, Rockstar's choice).
@@ -24,6 +24,8 @@ Story Mode only. GTA Online does not work on Linux (BattlEye, Rockstar's choice)
 | Textures stop loading, respawn / "Mission failed" never ends, freeze on "Loading Story Mode" | Wake-up lost with ntsync/fsync under FEX ARM64EC (see Known issue) | Server-side sync: `PROTON_NO_NTSYNC=1` + `PROTON_NO_FSYNC=1` |
 | 15–28 fps at first | FEX `compatible` profile, heavy underclock | FEX `fast`, Balanced `medium` + schedutil, DXVK CPU options (below) |
 | Too hot (75–80 °C) | CPU at stock clocks / governor stuck on `performance`; the GPU at 680 MHz adds heat but no fps | `medium` underclock + schedutil, GPU capped at 550 MHz while GTA runs (`gta-boost`) |
+| Big fps dips in every new area, every session | FEX caps its translated-code disk cache at **1 GiB** (`DiskCacheMaxFileSize`) and then stops caching. GTA hits it, so new code is re-translated each time. | `FEX_DISKCACHEMAXFILESIZE=4294967296` (4 GiB). It gets better over sessions as the cache fills. |
+| Anti-tamper code is expensive to emulate | GTA5.exe is self-modifying (protection), and FEX keeps checking/re-translating it | `SMCChecks: none` **for GTA5.exe only** via Proton's `files/share/fex-emu/AppConfig/GTA5.exe.json`. Setting `FEX_SMCCHECKS=none` globally crashes the Rockstar Launcher (Chromium JIT). |
 | Pause menu stuck in Game Mode | gamescope WSI layer | `DISABLE_GAMESCOPE_WSI=1` |
 | Out-of-memory kills while loading | Rockstar Launcher + Social Club (emulated Chromium) use ~5 GB; zram (= RAM size) holds ~4 GB of real RAM | `--swap`: 12 GB disk swapfile + zram reduced to 4 GB |
 | Prologue police don't spawn | Population Variety at 0.5 | Population Variety 1.0 |
@@ -32,7 +34,8 @@ Story Mode only. GTA Online does not work on Linux (BattlEye, Rockstar's choice)
 
 - copies Proton's x86_64 DXVK + [`files/dxvk.conf`](files/dxvk.conf) into the game folder (VRAM cap, 2 shader-compiler threads, `relaxedBarriers`, `cachedDynamicResources`)
 - Armada profile in `/etc/armada/game-tweaks.json`: FEX `fast`, all cores, `DXVK_FRAME_RATE=30`, `DISABLE_GAMESCOPE_WSI=1`, `PROTON_NO_NTSYNC=1`, `PROTON_NO_FSYNC=1`
-- Balanced power profile: `cpu_underclock = medium`, `cpu_governor = schedutil`
+- `FEX_DISKCACHEMAXFILESIZE=4294967296` in the profile, and `AppConfig/GTA5.exe.json` with `SMCChecks: none` inside Proton ARM64 (GTA only)
+- Balanced power profile: `cpu_underclock = medium` (big cores 2.05 GHz) with the prime core at 2.48 GHz, `cpu_governor = schedutil`
 - **`gta-boost`** system service ([`files/gta-boost`](files/gta-boost)): while `GTA5.exe` runs it keeps the GPU at 550 MHz and the governor on schedutil, then sets the GPU back to auto when GTA exits; it also enables 64 KB mTHP
 - `--swap`: 12 GB `/var/swapfile` + 4 GB zram (needs one reboot)
 
@@ -46,9 +49,9 @@ cd gta5-legacy-armada-fix
 
 Keep the launch options Armada sets (`/usr/libexec/armada/armada-game-launch %command%`) and **Proton 11.0 (ARM64)**.
 
-**In-game settings:** 1280×720 (cooler, less battery) or 1920×1080 (sharper, same fps: the CPU is the limit). DirectX 11, FXAA on, anisotropic 16x, textures **Normal**, shaders High, post-FX Very High. Shadows and reflections Normal/High. Grass Normal, distance scaling 0, population density ~0.3, **Population Variety 1.0**, MSAA off. **"Ignore suggested limits" off.** In Steam → Properties → General, set the game resolution to Default (it may be forced to 640×360).
+**In-game settings (measured 16–27 fps):** 1280×720, DirectX 11, FXAA on, anisotropic 16x, textures **Normal**, shaders High, post-FX Very High, shadows High with soft shadows off, reflections and particles Normal. Grass Normal, distance scaling 0, population density ~0.3, **Population Variety 1.0**, MSAA off, Rockstar Editor replay buffer at minimum. **"Ignore suggested limits" off.** In Steam → Properties → General, set the game resolution to Default (it may be forced to 640×360).
 
-> ⚠️ "Verify integrity of game files" deletes `dxgi.dll`/`d3d11.dll`/`dxvk.conf` from the game folder. Run `./install.sh` again afterwards.
+> ⚠️ "Verify integrity of game files" deletes `dxgi.dll`/`d3d11.dll`/`dxvk.conf`, and a Proton update may delete the FEX `AppConfig`. Run `./install.sh` again after either one.
 
 ## Known issue: freezes with fsync/ntsync
 
@@ -70,12 +73,14 @@ Proton Experimental ARM64, Proton CachyOS ARM64, x86_64 Proton through Steam's F
 
 ## Italiano
 
-Fa partire **GTA V Legacy (Steam)** su ArmadaOS (testato su Retroid Pocket 6, 12 GB), stabile e fresco: **~15-20 fps a ~55-65 °C, circa 4 ore di batteria**, senza blocchi.
+Fa partire **GTA V Legacy (Steam)** su ArmadaOS (testato su Retroid Pocket 6, 12 GB), stabile e fresco: **~16-27 fps a ~62-67 °C, circa 4 ore di batteria**, senza blocchi.
 
 - **Crash all'avvio** → DXVK **x86_64** di Proton nella cartella del gioco (gli hook x86 dell'overlay Rockstar mandavano in crash la DXGI ARM64).
 - **RAM esaurita e blocco dell'RP6** → `dxvk.conf` limita la "VRAM" a 2 GB (Turnip dichiara 8,4 GB e GTA riempiva la RAM di texture).
 - **Texture che non si caricano, respawn bloccato** → sincronizzazione lato server (`PROTON_NO_NTSYNC=1` + `PROTON_NO_FSYNC=1`). Con fsync si arriva a 25-31 fps, ma il gioco si blocca: è un bug di FEX/Proton, segnalato su [Proton#37](https://github.com/ValveSoftware/Proton/issues/37).
 - **Calore** → CPU `medium` + governor schedutil, GPU limitata a 550 MHz durante il gioco dal servizio `gta-boost` (stessi fps, meno gradi).
+- **Cali di fps in ogni zona nuova** → la cache del codice tradotto di FEX era limitata a 1 GB e poi smetteva di salvare: alzata a 4 GB (`FEX_DISKCACHEMAXFILESIZE`). Migliora di sessione in sessione.
+- **Protezione anti-manomissione costosa sotto emulazione** → `SMCChecks: none` **solo per GTA5.exe** (file `AppConfig/GTA5.exe.json` di Proton). Non globale: farebbe crashare il launcher.
 - **Menu pausa bloccato in Game Mode** → `DISABLE_GAMESCOPE_WSI=1`.
 - **Poliziotti assenti nel prologo** → Varietà popolazione 1,0.
 

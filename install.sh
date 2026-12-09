@@ -62,6 +62,9 @@ data["games"][appid] = {
         "DISABLE_GAMESCOPE_WSI": "1",
         "PROTON_NO_NTSYNC": "1",
         "PROTON_NO_FSYNC": "1",
+        # FEX caps its translated-code disk cache at 1 GiB and then STOPS caching:
+        # GTA fills it, so every new area was re-translated each session. Allow 4 GiB.
+        "FEX_DISKCACHEMAXFILESIZE": "4294967296",
     },
 }
 os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -78,11 +81,24 @@ if not cp.has_section("profile.balanced"):
     cp.add_section("profile.balanced")
 cp.set("profile.balanced", "cpu_underclock", "medium")
 cp.set("profile.balanced", "cpu_governor", "schedutil")
+# prime core (policy7) a bit higher than "medium": the heaviest GTA thread lands there
+cp.set("profile.balanced", "cpu_max_policy7", "2476800")
 with open(pp, "w") as f:
     cp.write(f)
 print("  ok:", pp)
 PY
 armada-power reload >/dev/null 2>&1 || true
+
+# 3b. FEX per-executable config: SMCChecks=none for GTA5.exe ONLY.
+# The game's anti-tamper code is self-modifying; skipping FEX's checks helps a lot.
+# Do NOT set it globally (FEX_SMCCHECKS): the Rockstar Launcher (Chromium JIT) crashes.
+APPCFG="$PROTON/files/share/fex-emu/AppConfig"
+if [ -d "$APPCFG" ]; then
+  printf '{\n  "Config": {\n    "SMCChecks": "none"\n  }\n}\n' > "$APPCFG/GTA5.exe.json"
+  say "FEX app config: $APPCFG/GTA5.exe.json"
+else
+  echo "    (FEX AppConfig folder not found in $PROTON, skipping SMCChecks)"
+fi
 
 # 4. gta-boost system service (GPU cap while GTA runs, 64K mTHP)
 say "Installing gta-boost service (sudo)…"
@@ -136,7 +152,8 @@ EOF
 fi
 
 say "Done! Launch GTA V Legacy from Steam."
-echo "    In-game: 1280x720 or 1920x1080, DirectX 11, textures Normal, FXAA on, grass/distance low,"
-echo "    Population Variety 1.0, 'Ignore suggested limits' OFF. See README for the full list."
+echo "    In-game: 1280x720, DirectX 11, textures Normal, shaders High, shadows High (soft shadows off),"
+echo "    reflections/particles Normal, FXAA on, grass/distance low, Population Variety 1.0, replay buffer low."
+echo "    Proton updates may reset the FEX AppConfig: run ./install.sh again after one."
 [ "${NEED_REBOOT:-0}" = 1 ] && echo "    ⚠️  Reboot once so the new zram size takes effect."
 [ $DO_SWAP = 0 ] && echo "    Tip: on 12 GB devices run './install.sh --swap' to avoid out-of-memory freezes."

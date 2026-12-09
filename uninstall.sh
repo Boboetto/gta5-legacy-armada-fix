@@ -8,6 +8,7 @@ for lib in $(grep -oP '"path"\s*"\K[^"]+' "$STEAM/steamapps/libraryfolders.vdf")
   d="$lib/steamapps/common/Grand Theft Auto V"
   [ -f "$d/GTA5.exe" ] && rm -fv "$d/dxgi.dll" "$d/d3d11.dll" "$d/dxvk.conf"
 done
+rm -fv "$STEAM"/steamapps/common/Proton*ARM64*/files/share/fex-emu/AppConfig/GTA5.exe.json
 
 sudo systemctl disable --now gta-boost.service 2>/dev/null
 sudo rm -fv /etc/systemd/system/gta-boost.service /etc/gta-boost/gta-boost
