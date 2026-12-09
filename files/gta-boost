@@ -1,20 +1,53 @@
 #!/bin/bash
 # gta-boost: automatic tweaks for GTA V Legacy on ArmadaOS (Snapdragon handhelds)
 # - at boot: 64 KB multi-size transparent huge pages (helps FEX-generated code)
-# - while GTA5.exe runs: GPU capped at 550 MHz (the CPU is the bottleneck), CPU governor schedutil
-# - when GTA exits: GPU back to automatic
-GPU_MHZ=550
+# - while GTA5.exe runs:
+#     GPU scales on demand but never above GPU_MAX_MHZ (the CPU is the bottleneck)
+#     CPU governor "ondemand" (jumps to full speed when loaded, drops fast when idle)
+#     after LAUNCHER_DELAY s, the Rockstar Launcher (its Chromium burns ~130% CPU) goes to
+#     the little cores at lowest priority. Not earlier: Story Mode loading talks to it.
+# - when GTA exits: everything back to the power profile defaults, and orphaned shared-memory
+#   files are removed from /dev/shm (RAM!). Each Steam/Proton game session leaves ~25 MB
+#   "u<uid>-Shm_*" segments behind; after a day of restarts we found 3 GB of RAM lost there.
+GPU_MAX_MHZ=615
+GOVERNOR=ondemand
+LAUNCHER_DELAY=300
+GPUF=/sys/class/devfreq/3d00000.gpu/max_freq
 echo always > /sys/kernel/mm/transparent_hugepage/hugepages-64kB/enabled 2>/dev/null
-on=0
+setgov() { busctl --system set-property org.armada.Power /org/armada/Power org.armada.Power1 CpuScalingGovernor s "$1" 2>/dev/null; }
+clean_shm() {
+  local used f
+  used=$( (ls -l /proc/[0-9]*/fd 2>/dev/null | grep -o '/dev/shm/[^ ]*'
+           cat /proc/[0-9]*/maps 2>/dev/null | grep -o '/dev/shm/[^ ]*') | sed 's| (deleted)||' | sort -u)
+  find /dev/shm -maxdepth 1 -type f \( -name 'u[0-9]*-Shm_*' -o -name 'fex-*-stats' \) -mmin +2 \
+    -printf '%p\n' 2>/dev/null | while read -r f; do
+      grep -qxF "$f" <<<"$used" || rm -f "$f"
+    done
+}
+tame_launcher() {
+  for p in $(pgrep -f 'Launcher\.exe|SocialClubHelper|RockstarService|PlayGTAV'); do
+    taskset -a -p -c 0-2 "$p" >/dev/null 2>&1; renice -n 19 -p "$p" >/dev/null 2>&1
+  done
+}
+on=0; t=0
 while true; do
   if pgrep -x GTA5.exe >/dev/null; then
-    if [ $on = 0 ] || armada-power status 2>/dev/null | grep -q '^gpu_level=auto'; then
-      armada-power gpu-manual $GPU_MHZ >/dev/null 2>&1
-      busctl --system set-property org.armada.Power /org/armada/Power org.armada.Power1 CpuScalingGovernor s schedutil 2>/dev/null
+    if [ $on = 0 ] || armada-power status 2>/dev/null | grep -q '^gpu_level=manual' \
+       || [ "$(cat /sys/devices/system/cpu/cpu7/cpufreq/scaling_governor)" != "$GOVERNOR" ] \
+       || [ "$(cat $GPUF)" -gt $((GPU_MAX_MHZ * 1000000)) ]; then
+      armada-power gpu-auto >/dev/null 2>&1
+      echo $((GPU_MAX_MHZ * 1000000)) > $GPUF 2>/dev/null
+      setgov $GOVERNOR
+      [ $on = 0 ] && t=0
       on=1
     fi
+    t=$((t + 3))
+    [ $t -ge $LAUNCHER_DELAY ] && [ $(( (t - LAUNCHER_DELAY) % 30 )) -lt 3 ] && tame_launcher
   elif [ $on = 1 ]; then
     armada-power gpu-auto >/dev/null 2>&1
+    setgov schedutil
+    armada-power reload >/dev/null 2>&1   # restores profile caps (CPU, GPU max)
+    sleep 20; pgrep -x GTA5.exe >/dev/null || clean_shm
     on=0
   fi
   sleep 3
