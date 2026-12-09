@@ -28,13 +28,16 @@ for lib in $(grep -oP '"path"\s*"\K[^"]+' "$STEAM/steamapps/libraryfolders.vdf")
 done
 [ -n "$GAME_DIR" ] && [ -f "$GAME_DIR/GTA5.exe" ] || die "GTA V Legacy (appid $APPID) not found in your Steam libraries."
 say "Game folder: $GAME_DIR"
+if pgrep -x GTA5.exe >/dev/null || pgrep -f '[P]layGTAV\.exe' >/dev/null; then
+  die "GTA V is running. Close it (and the Rockstar Launcher) first, then run this again."
+fi
 
 # 2. x86_64 DXVK dxgi/d3d11 from an installed ARM64 Proton + dxvk.conf
 PROTON=""
 for p in "$STEAM/steamapps/common/Proton 11.0 (ARM64)" "$STEAM/steamapps/common/Proton Experimental (ARM64)" "$STEAM"/steamapps/common/Proton*ARM64*; do
   [ -f "$p/files/lib/wine/dxvk/x86_64-windows/dxgi.dll" ] && { PROTON="$p"; break; }
 done
-[ -n "$PROTON" ] || die "No ARM64 Proton with x86_64 DXVK found. Install 'Proton 11.0 (ARM64)' from Steam first."
+[ -n "$PROTON" ] || die "Proton 11.0 (ARM64) not found. Launch GTA V once from Steam (it downloads Proton automatically), close it, then run this again."
 say "Using DXVK from: $PROTON"
 chmod u+w "$GAME_DIR/dxgi.dll" "$GAME_DIR/d3d11.dll" 2>/dev/null || true
 cp -v "$PROTON/files/lib/wine/dxvk/x86_64-windows/dxgi.dll" "$PROTON/files/lib/wine/dxvk/x86_64-windows/d3d11.dll" "$GAME_DIR/"
