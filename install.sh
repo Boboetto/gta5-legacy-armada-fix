@@ -41,7 +41,17 @@ done
 [ -n "$PROTON" ] || die "Proton 11.0 (ARM64) not found. Launch GTA V once from Steam (it downloads Proton automatically), close it, then run this again."
 say "Using DXVK from: $PROTON"
 chmod u+w "$GAME_DIR/dxgi.dll" "$GAME_DIR/d3d11.dll" 2>/dev/null || true
-cp -v "$PROTON/files/lib/wine/dxvk/x86_64-windows/dxgi.dll" "$PROTON/files/lib/wine/dxvk/x86_64-windows/d3d11.dll" "$GAME_DIR/"
+# DXVK: native ARM64X build (DXVK's CPU work runs natively, no FEX) when the game is launched
+# with -nobattleye; otherwise Proton's x86_64 DXVK (hooks break the ARM64X dxgi.dll).
+NOBE=0
+grep -q -- '-nobattleye' "$STEAM"/userdata/*/config/localconfig.vdf 2>/dev/null && NOBE=1
+if [ $NOBE = 1 ] && [ -f "$SRC/dxvk-arm64x/dxgi.dll" ]; then
+  cp -v "$SRC/dxvk-arm64x/dxgi.dll" "$SRC/dxvk-arm64x/d3d11.dll" "$GAME_DIR/"
+  say "DXVK 3.2.1 native ARM64X installed"
+else
+  cp -v "$PROTON/files/lib/wine/dxvk/x86_64-windows/dxgi.dll" "$PROTON/files/lib/wine/dxvk/x86_64-windows/d3d11.dll" "$GAME_DIR/"
+  echo "    (add -nobattleye to the launch options and re-run to get the faster native ARM64X DXVK)"
+fi
 cp -v "$SRC/dxvk.conf" "$GAME_DIR/dxvk.conf"
 
 # 3. Armada per-game profile + Balanced power profile (root)
@@ -63,7 +73,12 @@ data["games"][appid] = {
     "cores": "all",
     "nice": 0,
     "fexProfile": "fast",
+    # Armada starts the sched_ext LAVD scheduler while GTA runs (latency-critical chains
+    # like game thread <-> wineserver get priority)
+    "scheduler": "lavd",
     "env": {
+        # use Wine's native ARM64X XAudio2 (FAudio) instead of Microsoft's x86 one (emulated)
+        "WINEDLLOVERRIDES": "xaudio2_7=n,b;x3daudio1_7=n,b",
         # 25 (not 30) leaves the CPU some headroom: fewer audio underruns when driving
         "DXVK_FRAME_RATE": "25",
         # bigger audio buffer: the emulated game mixes audio late when the CPU is busy (crackling)
@@ -108,6 +123,20 @@ if [ -d "$APPCFG" ]; then
   say "FEX app config: $APPCFG/GTA5.exe.json"
 else
   echo "    (FEX AppConfig folder not found in $PROTON, skipping SMCChecks)"
+fi
+
+# 3b2. Native audio: GTA installs Microsoft's x86-64 XAudio2_7.dll in the prefix, which runs
+# through FEX. Replace it with Proton's ARM64X builtin (backup kept next to it).
+S32="${PFX:-}/drive_c/windows/system32"
+AWIN="$PROTON/files/lib/wine/aarch64-windows"
+if [ -d "$S32" ] && [ -f "$AWIN/xaudio2_7.dll" ]; then
+  for d in XAudio2_7.dll x3daudio1_7.dll; do
+    src="$AWIN/$(echo $d | tr 'A-Z' 'a-z')"
+    [ -f "$src" ] || continue
+    [ -f "$S32/$d" ] && [ ! -f "$S32/$d.gta5fix.bak" ] && cp "$S32/$d" "$S32/$d.gta5fix.bak"
+    cp "$src" "$S32/$d"
+  done
+  say "Native ARM64X XAudio2 installed in the prefix"
 fi
 
 # 3c. Rockstar Launcher service start timeout (Wine default: 10 s).

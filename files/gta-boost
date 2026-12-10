@@ -9,8 +9,13 @@
 # - when GTA exits: everything back to the power profile defaults, and orphaned shared-memory
 #   files are removed from /dev/shm (RAM!). Each Steam/Proton game session leaves ~25 MB
 #   "u<uid>-Shm_*" segments behind; after a day of restarts we found 3 GB of RAM lost there.
-GPU_MAX_MHZ=615
+GPU_MAX_MHZ=550
 GOVERNOR=ondemand
+# fsync/ntsync "cool" caps (stock clocks, just lower ceilings): ~25-30 fps under ~70 C
+BIG_MAX_KHZ=1920000
+PRIME_MAX_KHZ=2342400
+BIGF=/sys/devices/system/cpu/cpufreq/policy3/scaling_max_freq
+PRIMEF=/sys/devices/system/cpu/cpufreq/policy7/scaling_max_freq
 LAUNCHER_DELAY=300
 GPUF=/sys/class/devfreq/3d00000.gpu/max_freq
 echo always > /sys/kernel/mm/transparent_hugepage/hugepages-64kB/enabled 2>/dev/null
@@ -34,9 +39,11 @@ while true; do
   if pgrep -x GTA5.exe >/dev/null; then
     if [ $on = 0 ] || armada-power status 2>/dev/null | grep -q '^gpu_level=manual' \
        || [ "$(cat /sys/devices/system/cpu/cpu7/cpufreq/scaling_governor)" != "$GOVERNOR" ] \
-       || [ "$(cat $GPUF)" -gt $((GPU_MAX_MHZ * 1000000)) ]; then
+       || [ "$(cat $GPUF)" -gt $((GPU_MAX_MHZ * 1000000)) ] \
+       || [ "$(cat $BIGF)" -gt $BIG_MAX_KHZ ] || [ "$(cat $PRIMEF)" -gt $PRIME_MAX_KHZ ]; then
       armada-power gpu-auto >/dev/null 2>&1
       echo $((GPU_MAX_MHZ * 1000000)) > $GPUF 2>/dev/null
+      echo $BIG_MAX_KHZ > $BIGF 2>/dev/null; echo $PRIME_MAX_KHZ > $PRIMEF 2>/dev/null
       setgov $GOVERNOR
       [ $on = 0 ] && t=0
       on=1
