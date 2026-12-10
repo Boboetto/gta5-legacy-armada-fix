@@ -23,6 +23,7 @@ GAME_DIR=""
 for lib in $(grep -oP '"path"\s*"\K[^"]+' "$STEAM/steamapps/libraryfolders.vdf"); do
   if [ -f "$lib/steamapps/appmanifest_$APPID.acf" ]; then
     GAME_DIR="$lib/steamapps/common/Grand Theft Auto V"
+    PFX="$lib/steamapps/compatdata/$APPID/pfx"
     break
   fi
 done
@@ -63,7 +64,10 @@ data["games"][appid] = {
     "nice": 0,
     "fexProfile": "fast",
     "env": {
-        "DXVK_FRAME_RATE": "30",
+        # 25 (not 30) leaves the CPU some headroom: fewer audio underruns when driving
+        "DXVK_FRAME_RATE": "25",
+        # bigger audio buffer: the emulated game mixes audio late when the CPU is busy (crackling)
+        "PULSE_LATENCY_MSEC": "100",
         "PROTON_NO_NTSYNC": "1",
         "PROTON_NO_FSYNC": "1",
         # FEX caps its translated-code disk cache at 1 GiB and then STOPS caching:
@@ -104,6 +108,23 @@ if [ -d "$APPCFG" ]; then
   say "FEX app config: $APPCFG/GTA5.exe.json"
 else
   echo "    (FEX AppConfig folder not found in $PROTON, skipping SMCChecks)"
+fi
+
+# 3c. Rockstar Launcher service start timeout (Wine default: 10 s).
+# After every launcher update, RockstarService.exe is new code that FEX must translate from
+# scratch; it takes longer than 10 s and the launcher fails with "unable to connect to the
+# Rockstar Games Services" (service_log: error 1053). Wine reads ServicesPipeTimeout (REG_SZ, ms).
+REG="${PFX:-}/system.reg"
+if [ -f "$REG" ]; then
+  if pgrep -x wineserver >/dev/null; then
+    echo "    (Wine is running: close GTA/Steam games and re-run to set the service timeout)"
+  elif ! grep -q '"ServicesPipeTimeout"' "$REG"; then
+    cp "$REG" "$REG.gta5fix.bak"
+    printf '\n[System\\\\ControlSet001\\\\Control] 1796905523\n"ServicesPipeTimeout"="60000"\n' >> "$REG"
+    say "Rockstar service start timeout set to 60 s (backup: system.reg.gta5fix.bak)"
+  fi
+else
+  echo "    (GTA's Proton prefix not created yet: launch the game once, then re-run for the service timeout)"
 fi
 
 # 4. gta-boost system service (GPU cap while GTA runs, 64K mTHP)
@@ -158,6 +179,9 @@ EOF
 fi
 
 say "Done! Launch GTA V Legacy from Steam."
+echo "    Recommended: Steam -> GTA V -> Properties -> Launch options, add -nobattleye at the end:"
+echo "      /usr/libexec/armada/armada-game-launch %command% -nobattleye"
+echo "    (official Rockstar option: BattlEye is only needed for GTA Online, which doesn't work on Linux)"
 echo "    In-game: 1280x720, DirectX 11, textures Normal, shaders High, shadows High (soft shadows off),"
 echo "    reflections/particles Normal, FXAA on, grass/distance low, Population Variety 1.0, replay buffer low."
 echo "    Proton updates may reset the FEX AppConfig: run ./install.sh again after one."
