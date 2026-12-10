@@ -17,6 +17,8 @@ rm -fv "$STEAM"/steamapps/common/Proton*ARM64*/files/share/fex-emu/AppConfig/GTA
 sudo systemctl disable --now gta-boost.service 2>/dev/null
 sudo rm -fv /etc/systemd/system/gta-boost.service /etc/gta-boost/gta-boost
 sudo systemctl daemon-reload
+sudo rm -fv /etc/sysctl.d/90-gta5-swappiness.conf && sudo sysctl -q --system
+sudo rmdir /sys/fs/cgroup/gta-launcher 2>/dev/null
 armada-power gpu-auto >/dev/null 2>&1
 
 systemctl --user disable --now gta-tame.service 2>/dev/null
