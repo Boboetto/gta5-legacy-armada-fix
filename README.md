@@ -25,6 +25,9 @@ Story Mode only. GTA Online does not work on Linux (BattlEye, Rockstar's choice)
 | 15–28 fps at first | FEX `compatible` profile, heavy underclock | FEX `fast`, Balanced `medium` + schedutil, DXVK CPU options (below) |
 | Too hot (75–80 °C) | CPU at stock clocks / governor stuck on `performance`; the GPU at 680 MHz adds heat but no fps | `medium` underclock; while GTA runs (`gta-boost`): CPU governor `ondemand`, GPU scaling on demand but capped at 615 MHz |
 | ~130% CPU wasted on the big cores | The Rockstar Launcher's built-in Chromium keeps rendering in the background | `gta-boost` moves the launcher to the little cores at lowest priority, **5 min after GTA starts** (earlier slows down Story Mode loading, which talks to it). ~6–8 °C cooler, better minimum fps |
+| Rockstar Launcher: "unable to connect to the Rockstar Games Services" after a launcher update | The new `RockstarService.exe` must be translated by FEX from scratch and takes longer than Wine's 10 s service start timeout (error 1053) | `ServicesPipeTimeout` = 60 s in the game's prefix registry (the installer sets it) |
+| Audio crackling when driving | The emulated game mixes audio late when the CPU is busy | `PULSE_LATENCY_MSEC=100` and a 25 fps cap (some CPU headroom) |
+| BattlEye running for nothing | Only GTA Online needs it, and it doesn't work on Linux anyway | Official launch option `-nobattleye` (Rockstar added it in 2024 for Story Mode) |
 | RAM slowly disappears over a day of play | Every game session leaves ~25 MB `u1000-Shm_*` segments in `/dev/shm` (RAM). We found **3 GB** lost there | `gta-boost` deletes orphaned (unused) segments when GTA exits |
 | Big fps dips in every new area, every session | FEX caps its translated-code disk cache at **1 GiB** (`DiskCacheMaxFileSize`) and then stops caching. GTA hits it, so new code is re-translated each time. | `FEX_DISKCACHEMAXFILESIZE=4294967296` (4 GiB). It gets better over sessions as the cache fills. |
 | Anti-tamper code is expensive to emulate | GTA5.exe is self-modifying (protection), and FEX keeps checking/re-translating it | `SMCChecks: none` **for GTA5.exe only** via Proton's `files/share/fex-emu/AppConfig/GTA5.exe.json`. Setting `FEX_SMCCHECKS=none` globally crashes the Rockstar Launcher (Chromium JIT). |
@@ -67,6 +70,8 @@ Keep the launch options Armada sets (`/usr/libexec/armada/armada-game-launch %co
 
 > ⚠️ "Verify integrity of game files" deletes `dxgi.dll`/`d3d11.dll`/`dxvk.conf`, and a Proton update may delete the FEX `AppConfig`. Run `./install.sh` again after either one.
 
+**Launch options (recommended):** `/usr/libexec/armada/armada-game-launch %command% -nobattleye`
+
 ## Known issue: freezes with fsync/ntsync
 
 With fsync or ntsync the game runs at ~25–31 fps but stalls after a few minutes. Streaming requests stay "loading" forever (`crashcontext.log`: `Status: 3`, `Out of memory: No`), then the game freezes or crashes at `GTA5.exe+0x168f128`. During the stall the main thread spins in FEX-JIT code. About 80 worker threads sleep in `NtWaitForSingleObject → fsync_wait_objects` and never wake up. With server-side sync it never happens. Reported to Valve: [ValveSoftware/Proton#37](https://github.com/ValveSoftware/Proton/issues/37). Possibly related: [FEX-Emu/FEX#6073](https://github.com/FEX-Emu/FEX/issues/6073).
@@ -94,6 +99,9 @@ Fa partire **GTA V Legacy (Steam)** su ArmadaOS (testato su Retroid Pocket 6, 12
 - **Texture che non si caricano, respawn bloccato** → sincronizzazione lato server (`PROTON_NO_NTSYNC=1` + `PROTON_NO_FSYNC=1`). Con fsync si arriva a 25-31 fps, ma il gioco si blocca: è un bug di FEX/Proton, segnalato su [Proton#37](https://github.com/ValveSoftware/Proton/issues/37).
 - **Calore** → CPU `medium`; durante il gioco `gta-boost` mette il governor `ondemand` e la GPU on demand fino a 615 MHz.
 - **Il launcher Rockstar sprecava ~130% di CPU sui core grandi** (il suo Chromium) → dopo 5 minuti dall'avvio `gta-boost` lo sposta sui core piccoli a priorità minima: 6-8 °C in meno e minimi più alti.
+- **Launcher Rockstar: "impossibile connettersi ai servizi Rockstar" dopo un aggiornamento** → il servizio, tradotto da zero da FEX, impiega più dei 10 s concessi da Wine: l'installatore porta il limite a 60 s (`ServicesPipeTimeout`).
+- **Audio che scoppietta in macchina** → buffer audio a 100 ms e limite a 25 fps.
+- **Opzioni di avvio consigliate:** `/usr/libexec/armada/armada-game-launch %command% -nobattleye` (opzione ufficiale Rockstar: BattlEye serve solo per GTA Online).
 - **RAM che sparisce dopo tante sessioni** → ogni sessione lasciava ~25 MB in `/dev/shm` (memoria RAM): trovati 3 GB persi. `gta-boost` li pulisce alla chiusura di GTA.
 - **Cali di fps in ogni zona nuova** → la cache del codice tradotto di FEX era limitata a 1 GB e poi smetteva di salvare: alzata a 4 GB (`FEX_DISKCACHEMAXFILESIZE`). Migliora di sessione in sessione.
 - **Protezione anti-manomissione costosa sotto emulazione** → `SMCChecks: none` **solo per GTA5.exe** (file `AppConfig/GTA5.exe.json` di Proton). Non globale: farebbe crashare il launcher.
