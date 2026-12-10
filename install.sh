@@ -2,10 +2,14 @@
 # GTA V Legacy fix for ArmadaOS (Snapdragon / FEX / Proton ARM64) — v2
 # - Fixes the startup crash (0xC000001D illegal instruction in dxgi.dll): x86_64 DXVK in the game folder
 # - dxvk.conf: caps the reported VRAM (stops RAM exhaustion) + CPU-friendly DXVK options
-# - Armada per-game profile: server-side Wine sync (no streaming freezes), FEX "fast",
-#   30 fps cap
-# - Balanced power profile: cpu_underclock = medium, governor schedutil
-# - gta-boost system service: while GTA runs, GPU capped at 550 MHz (cooler, same fps); 64K mTHP
+# - FEX-2612 (tuned for Snapdragon 8 Gen 2) in Proton 11.0 ARM64 + fsync (falls back to Proton's
+#   FEX + server-side sync on other CPUs/Proton versions)
+# - Armada per-game profile: FEX "fast", LAVD scheduler, native XAudio2, 4 GiB FEX code cache
+# - Balanced power profile: cpu_underclock = medium, governor schedutil, "moderate" fan curve
+#   that starts ramping at 55 C (keeps GTA around 65 C)
+# - gta-boost system service: GPU <= 550 MHz, big cores <= 1.65 GHz, prime core on a temperature
+#   curve, main thread alone on the prime core, launcher memory fence, audio priority; 64K mTHP
+# - GTA graphics preset: 720p, GPU-side effects up, CPU/memory-heavy ones down (backup kept)
 # - Optional (--swap): 12 GB disk swapfile + zram reduced to 4 GB
 set -euo pipefail
 
@@ -54,11 +58,30 @@ else
 fi
 cp -v "$SRC/dxvk.conf" "$GAME_DIR/dxvk.conf"
 
+# 2b. FEX-2612 into Proton 11.0 (ARM64). Proton's bundled FEX makes fsync stall (game threads
+# wait forever on a futex nobody signals); with 2612 no stall was seen, and fsync gives the best fps.
+# Built with Snapdragon 8 Gen 2 instructions (i8mm, dotprod): other CPUs keep Proton's FEX.
+FSYNC=0
+PW="$PROTON/files/lib/wine"
+if [ -f "$SRC/fex-2612/libarm64ecfex.dll" ] && [ "$(basename "$PROTON")" = "Proton 11.0 (ARM64)" ] \
+   && grep -qw i8mm /proc/cpuinfo && grep -qw asimddp /proc/cpuinfo; then
+  for f in aarch64-windows/libarm64ecfex.dll aarch64-windows/libwow64fex.dll \
+           aarch64-unix/libarm64ecfex.so aarch64-unix/libwow64fex.so; do
+    [ -f "$PW/$f" ] && [ ! -f "$PW/$f.gta5fix.bak" ] && cp "$PW/$f" "$PW/$f.gta5fix.bak"
+    cp "$SRC/fex-2612/$(basename "$f")" "$PW/$f"
+  done
+  FSYNC=1
+  say "FEX-2612 installed in $(basename "$PROTON") (originals: *.gta5fix.bak); Wine sync: fsync"
+else
+  echo "    (FEX-2612 skipped: needs Proton 11.0 (ARM64) and a Snapdragon 8 Gen 2-class CPU; using server-side sync)"
+fi
+
 # 3. Armada per-game profile + Balanced power profile (root)
 say "Writing Armada game profile and power profile (sudo)…"
-sudo python3 -I - "$APPID" <<'PY'
+sudo python3 -I - "$APPID" "$FSYNC" <<'PY'
 import json, os, sys
 appid = sys.argv[1]
+fsync = sys.argv[2] == "1"
 path = "/etc/armada/game-tweaks.json"
 data = {}
 if os.path.exists(path):
@@ -83,14 +106,19 @@ data["games"][appid] = {
         "DXVK_FRAME_RATE": "25",
         # bigger audio buffer: the emulated game mixes audio late when the CPU is busy (crackling)
         "PULSE_LATENCY_MSEC": "100",
+        # Wine sync: fsync with FEX-2612 (best fps); server-side otherwise (stable, slower)
         "PROTON_NO_NTSYNC": "1",
-        "PROTON_NO_FSYNC": "1",
+        # keep FEX's code cache across FEX updates instead of deleting it
+        "FEX_DISKCACHEPRUNESTALEENTRIES": "0",
         # FEX caps its translated-code disk cache at 1 GiB and then STOPS caching:
         # GTA fills it, so every new area was re-translated each session. Allow 4 GiB.
         "FEX_DISKCACHEMAXFILESIZE": "4294967296",
     },
 }
 old_env.pop("DISABLE_GAMESCOPE_WSI", None)  # v2.2 and older; no longer needed (black screen on exit)
+old_env.pop("PROTON_NO_FSYNC", None)
+if not fsync:
+    data["games"][appid]["env"]["PROTON_NO_FSYNC"] = "1"
 data["games"][appid]["env"] = {**old_env, **data["games"][appid]["env"]}
 os.makedirs(os.path.dirname(path), exist_ok=True)
 with open(path, "w", encoding="utf-8") as f:
@@ -98,8 +126,10 @@ with open(path, "w", encoding="utf-8") as f:
 print("  ok:", path)
 
 # Balanced profile: medium underclock + schedutil (keeps the user's other keys)
-import configparser
+import configparser, shutil
 pp = "/etc/armada/power-profiles.conf"
+if os.path.exists(pp) and not os.path.exists(pp + ".gta5fix.bak"):
+    shutil.copy2(pp, pp + ".gta5fix.bak")
 cp = configparser.ConfigParser()
 cp.read(pp)
 if not cp.has_section("profile.balanced"):
@@ -108,6 +138,13 @@ cp.set("profile.balanced", "cpu_underclock", "medium")
 cp.set("profile.balanced", "cpu_governor", "schedutil")
 # prime core (policy7) a bit higher than "medium": the heaviest GTA thread lands there
 cp.set("profile.balanced", "cpu_max_policy7", "2476800")
+# "moderate" fan curve (temp C : fan PWM 0-255): quiet base, ramps from 55 C, full at 82 C.
+# Holds GTA around 65 C instead of letting it creep to 75+.
+if not cp.has_section("fan_curve.moderate"):
+    cp.add_section("fan_curve.moderate")
+cp.set("fan_curve.moderate", "curve", "0:51,55:60,62:77,66:102,70:140,74:180,78:215,82:255")
+cp.set("fan_curve.moderate", "label", "Moderate")
+cp.set("profile.balanced", "fan_curve", "moderate")
 with open(pp, "w") as f:
     cp.write(f)
 print("  ok:", pp)
@@ -154,6 +191,31 @@ if [ -f "$REG" ]; then
   fi
 else
   echo "    (GTA's Proton prefix not created yet: launch the game once, then re-run for the service timeout)"
+fi
+
+# 3d. Graphics preset (files/settings.xml): 1280x720, MSAA 2x + FXAA, SSAO/soft shadows/water/
+# shaders/post FX high, 16x AF (the GPU has room at 720p), but textures Normal (High crashes:
+# out of memory), low grass/reflections/particles/population (CPU-heavy under emulation).
+# Only the graphics block and resolution are changed; the rest of your settings.xml stays.
+SETX="${PFX:-}/drive_c/users/steamuser/Documents/Rockstar Games/GTA V/settings.xml"
+if [ -n "${PFX:-}" ] && [ -d "$PFX/drive_c/users/steamuser" ]; then
+  mkdir -p "$(dirname "$SETX")"
+  if [ -f "$SETX" ]; then
+    [ -f "$SETX.gta5fix.bak" ] || cp "$SETX" "$SETX.gta5fix.bak"
+    python3 -I - "$SRC/settings.xml" "$SETX" <<'PY'
+import re, sys
+src, dst = open(sys.argv[1], newline="").read(), open(sys.argv[2], newline="").read()
+block = re.search(r"<graphics>.*?</graphics>", src, re.S).group(0)
+dst = re.sub(r"<graphics>.*?</graphics>", lambda m: block, dst, flags=re.S)
+for k in ("ScreenWidth", "ScreenHeight", "Windowed"):
+    v = re.search(r'<%s value="([^"]*)"' % k, src).group(1)
+    dst = re.sub(r'(<%s value=")[^"]*(")' % k, lambda m: m.group(1) + v + m.group(2), dst)
+open(sys.argv[2], "w", newline="").write(dst)
+PY
+  else
+    cp "$SRC/settings.xml" "$SETX"
+  fi
+  say "Graphics preset applied (720p; backup: settings.xml.gta5fix.bak)"
 fi
 
 # 4. gta-boost system service (GPU cap while GTA runs, 64K mTHP)
@@ -214,8 +276,8 @@ say "Done! Launch GTA V Legacy from Steam."
 echo "    Recommended: Steam -> GTA V -> Properties -> Launch options, add -nobattleye at the end:"
 echo "      /usr/libexec/armada/armada-game-launch %command% -nobattleye"
 echo "    (official Rockstar option: BattlEye is only needed for GTA Online, which doesn't work on Linux)"
-echo "    In-game: 1280x720, DirectX 11, textures Normal, shaders High, shadows High (soft shadows off),"
-echo "    reflections/particles Normal, FXAA on, grass/distance low, Population Variety 1.0, replay buffer low."
-echo "    Proton updates may reset the FEX AppConfig: run ./install.sh again after one."
+echo "    Graphics are preset (720p, GPU effects high, textures Normal: do NOT use High, it runs out of memory)."
+echo "    Keep the Rockstar Launcher open between sessions: close only the game (avoids a login hang)."
+echo "    Proton updates replace FEX-2612 and the FEX AppConfig: run the install command again after one."
 [ "${NEED_REBOOT:-0}" = 1 ] && echo "    ⚠️  Reboot once so the new zram size takes effect."
 [ $DO_SWAP = 0 ] && echo "    Tip: on 12 GB devices run './install.sh --swap' to avoid out-of-memory freezes."
