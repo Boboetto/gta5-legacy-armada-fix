@@ -12,8 +12,41 @@
 GPU_MAX_MHZ=550
 GOVERNOR=ondemand
 # fsync/ntsync "cool" caps (stock clocks, just lower ceilings): ~25-30 fps under ~70 C
-BIG_MAX_KHZ=1920000
-PRIME_MAX_KHZ=2342400
+BIG_MAX_KHZ=1651200
+PRIME_MAX_KHZ=2476800
+# Prime-core curve: full 2.48 GHz while cool, steps down ever faster as the SoC nears 67 C
+# (max of all thermal zones). 1 C hysteresis going back up. Never above PRIME_MAX_KHZ.
+PRIME_CURVE="63000:2476800 65500:2342400 67000:2227200 999999:2092800"
+prime_now=$PRIME_MAX_KHZ
+socmax() { cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | sort -n | tail -1; }
+prime_curve() {
+  local T e lim f want=2092800; T=$(socmax)
+  for e in $PRIME_CURVE; do lim=${e%%:*}; f=${e##*:}
+    # going up in frequency requires 1 C below the threshold
+    if [ "$f" -gt "$prime_now" ]; then lim=$((lim - 1000)); fi
+    if [ "$T" -lt "$lim" ]; then want=$f; break; fi
+  done
+  [ "$want" != "$prime_now" ] && prime_now=$want && echo $want > $PRIMEF 2>/dev/null
+}
+# Main-thread isolation: GTA's main thread is serial (~100% of one core) and can't be split,
+# but it can get the prime core (cpu7) all to itself: every other GTA thread and wineserver
+# go to the big cores 3-6, the main thread is pinned to 7.
+declare -A tprev
+pin_main() {
+  local g t id v best=0 main="" d; g=$(pgrep -x GTA5.exe | tail -1); [ -n "$g" ] || return
+  declare -A tnow
+  for t in /proc/$g/task/*; do id=${t##*/}
+    v=$(awk '{print $14+$15}' $t/stat 2>/dev/null) || continue; tnow[$id]=$v
+    d=$(( v - ${tprev[$id]:-$v} )); [ $d -gt $best ] && best=$d && main=$id
+  done
+  tprev=(); for id in "${!tnow[@]}"; do tprev[$id]=${tnow[$id]}; done
+  [ -n "$main" ] || return
+  for id in "${!tnow[@]}"; do
+    if [ "$id" = "$main" ]; then taskset -p -c 7 $id >/dev/null 2>&1
+    else taskset -p -c 3-6 $id >/dev/null 2>&1; fi
+  done
+  for t in $(pgrep -x wineserver); do taskset -a -p -c 3-6 $t >/dev/null 2>&1; done
+}
 BIGF=/sys/devices/system/cpu/cpufreq/policy3/scaling_max_freq
 PRIMEF=/sys/devices/system/cpu/cpufreq/policy7/scaling_max_freq
 LAUNCHER_DELAY=300
@@ -29,9 +62,25 @@ clean_shm() {
       grep -qxF "$f" <<<"$used" || rm -f "$f"
     done
 }
+# Audio threads (FAudio mixer + winepulse client) get a higher priority so they aren't starved
+# when the CPU is saturated: fewer audio crackles on explosions.
+boost_audio() {
+  local g t; g=$(pgrep -x GTA5.exe | tail -1); [ -n "$g" ] || return
+  for t in /proc/$g/task/*; do
+    case "$(cat $t/comm 2>/dev/null)" in
+      FAudio_AudioCli|audio_client_ma|wine_mmdevapi_n) renice -n -15 -p "${t##*/}" >/dev/null 2>&1 ;;
+    esac
+  done
+}
+# Memory "fence" for the Rockstar Launcher: above LAUNCHER_MEM the kernel swaps (zram) the
+# launcher's own pages first, keeping real RAM for GTA.
+LAUNCHER_MEM=1G
+LCG=/sys/fs/cgroup/gta-launcher
+mkdir -p "$LCG" 2>/dev/null && echo "$LAUNCHER_MEM" > "$LCG/memory.high" 2>/dev/null
 tame_launcher() {
   for p in $(pgrep -f 'Launcher\.exe|SocialClubHelper|RockstarService|PlayGTAV'); do
     taskset -a -p -c 0-2 "$p" >/dev/null 2>&1; renice -n 19 -p "$p" >/dev/null 2>&1
+    echo "$p" > "$LCG/cgroup.procs" 2>/dev/null
   done
 }
 on=0; t=0
@@ -40,20 +89,23 @@ while true; do
     if [ $on = 0 ] || armada-power status 2>/dev/null | grep -q '^gpu_level=manual' \
        || [ "$(cat /sys/devices/system/cpu/cpu7/cpufreq/scaling_governor)" != "$GOVERNOR" ] \
        || [ "$(cat $GPUF)" -gt $((GPU_MAX_MHZ * 1000000)) ] \
-       || [ "$(cat $BIGF)" -gt $BIG_MAX_KHZ ] || [ "$(cat $PRIMEF)" -gt $PRIME_MAX_KHZ ]; then
+       || [ "$(cat $BIGF)" -gt $BIG_MAX_KHZ ] || [ "$(cat $PRIMEF)" -gt $prime_now ]; then
       armada-power gpu-auto >/dev/null 2>&1
       echo $((GPU_MAX_MHZ * 1000000)) > $GPUF 2>/dev/null
-      echo $BIG_MAX_KHZ > $BIGF 2>/dev/null; echo $PRIME_MAX_KHZ > $PRIMEF 2>/dev/null
+      echo $BIG_MAX_KHZ > $BIGF 2>/dev/null; echo $prime_now > $PRIMEF 2>/dev/null
       setgov $GOVERNOR
       [ $on = 0 ] && t=0
       on=1
     fi
+    prime_curve
+    [ $((t % 15)) -lt 3 ] && { boost_audio; pin_main; }
     t=$((t + 3))
     [ $t -ge $LAUNCHER_DELAY ] && [ $(( (t - LAUNCHER_DELAY) % 30 )) -lt 3 ] && tame_launcher
   elif [ $on = 1 ]; then
     armada-power gpu-auto >/dev/null 2>&1
     setgov schedutil
     armada-power reload >/dev/null 2>&1   # restores profile caps (CPU, GPU max)
+    prime_now=$PRIME_MAX_KHZ; tprev=()
     sleep 20; pgrep -x GTA5.exe >/dev/null || clean_shm
     on=0
   fi

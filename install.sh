@@ -162,6 +162,9 @@ sudo install -Dm755 "$SRC/gta-boost" /etc/gta-boost/gta-boost
 sudo install -Dm644 "$SRC/gta-boost.service" /etc/systemd/system/gta-boost.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now gta-boost.service
+# Fedora's zram default (swappiness 180) swaps GTA's own pages too eagerly; 80 keeps them in RAM
+echo 'vm.swappiness = 80' | sudo tee /etc/sysctl.d/90-gta5-swappiness.conf >/dev/null
+sudo sysctl -q -w vm.swappiness=80
 
 # Old user service from v1, if present
 systemctl --user disable --now gta-tame.service 2>/dev/null || true
