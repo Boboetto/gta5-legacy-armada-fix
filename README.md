@@ -10,8 +10,9 @@ Tested on: **Retroid Pocket 6 (Snapdragon 8 Gen 2 / SM8550, Adreno 740, 12 GB RA
 
 | Config | fps | SoC temp | Power | Freezes |
 |---|---|---|---|---|
-| **Stable (default)**: server-side Wine sync + FEX tweaks | **~16–27** (720p, medium-high) | ~62–67 °C, short peaks 72 | ~5–6 W (≈4 h battery) | none seen |
-| Fast: fsync | ~25–31 | ~70–80 °C | ~8–10 W | **yes**, after 3–30 min (see Known issue) |
+| **Default on Snapdragon 8 Gen 2**: fsync + FEX-2612 + native DXVK/XAudio2 + `gta-boost` caps | **28–30 on foot (min ~21)**, ~16–25 fast driving (900p test; 720p preset now default) | ~66 °C | ~6–8 W | none seen in ~20 min sessions |
+| Fallback (other CPUs / Proton versions): server-side sync + Proton's FEX | ~16–27 | ~62–67 °C | ~5–6 W | none seen |
+| Old: fsync with Proton's bundled FEX | ~25–31 | ~70–80 °C | ~8–10 W | **yes**, after 3–30 min (see Known issue) |
 
 Story Mode only. GTA Online does not work on Linux (BattlEye, Rockstar's choice).
 
@@ -40,10 +41,13 @@ Story Mode only. GTA Online does not work on Linux (BattlEye, Rockstar's choice)
 
 ## What `install.sh` does
 
-- copies Proton's x86_64 DXVK + [`files/dxvk.conf`](files/dxvk.conf) into the game folder (VRAM cap, 2 shader-compiler threads, `relaxedBarriers`, `cachedDynamicResources`)
-- Armada profile in `/etc/armada/game-tweaks.json`: FEX `fast`, all cores, `DXVK_FRAME_RATE=30`, `PROTON_NO_NTSYNC=1`, `PROTON_NO_FSYNC=1`
+- DXVK in the game folder: native ARM64X 3.2.1 with `-nobattleye` (else Proton's x86_64 one) + [`files/dxvk.conf`](files/dxvk.conf) (VRAM cap, 2 shader-compiler threads, `relaxedBarriers`, `cachedDynamicResources`)
+- **FEX-2612** ([`files/fex-2612`](files/fex-2612), MIT, build flags in BUILD.txt) into Proton 11.0 (ARM64), originals kept as `*.gta5fix.bak`. Only on CPUs with i8mm/dotprod (Snapdragon 8 Gen 2 class); then Wine sync = **fsync**. Otherwise Proton's FEX + server-side sync
+- Armada profile in `/etc/armada/game-tweaks.json`: FEX `fast`, LAVD scheduler, all cores, `DXVK_FRAME_RATE=25`, `PULSE_LATENCY_MSEC=100`, `PROTON_NO_NTSYNC=1` (+ `PROTON_NO_FSYNC=1` only in fallback), native XAudio2 override, `FEX_DISKCACHEPRUNESTALEENTRIES=0`
+- native ARM64X XAudio2 in the prefix; Rockstar service timeout 60 s
+- graphics preset ([`files/settings.xml`](files/settings.xml), only the graphics block + resolution, backup kept): 1280×720, MSAA 2× + FXAA, SSAO/soft shadows/water/shaders/post FX high, 16× AF; textures **Normal** (High runs out of memory), low grass/reflections/particles/population (CPU-heavy under emulation)
 - `FEX_DISKCACHEMAXFILESIZE=4294967296` in the profile, and `AppConfig/GTA5.exe.json` with `SMCChecks: none` inside Proton ARM64 (GTA only)
-- Balanced power profile: `cpu_underclock = medium` (big cores 2.05 GHz) with the prime core at 2.48 GHz, `cpu_governor = schedutil`
+- Balanced power profile: `cpu_underclock = medium` (big cores 2.05 GHz) with the prime core at 2.48 GHz, `cpu_governor = schedutil`, **moderate fan curve** that ramps from 55 °C (`0:51,55:60,62:77,66:102,70:140,74:180,78:215,82:255`, temp:PWM). The original file is backed up and restored by `uninstall.sh`
 - **`gta-boost`** system service ([`files/gta-boost`](files/gta-boost)): while `GTA5.exe` runs: CPU governor `ondemand`, GPU on demand capped at 550 MHz, big cores ≤1.65 GHz, prime core on a temperature curve 2.48→2.09 GHz (stock clocks only, never overclocked). GTA's serial main thread is pinned alone on the prime core (cpu7), all other GTA threads and wineserver on the big cores 3-6. Audio threads get priority -15 (fewer crackles under load). After 5 minutes the Rockstar Launcher goes to the little cores and into a 1 GB memory cgroup (`memory.high`): above that, zram takes the launcher's pages first, not GTA's. Also sets `vm.swappiness = 80` (Fedora default 180). When GTA exits: power profile defaults back, orphaned `/dev/shm` segments removed; it also enables 64 KB mTHP
 - `--swap`: 12 GB `/var/swapfile` + 4 GB zram (needs one reboot)
 
@@ -79,11 +83,11 @@ Keep the launch options Armada sets (`/usr/libexec/armada/armada-game-launch %co
 
 With fsync or ntsync the game runs at ~25–31 fps but stalls after a few minutes. Streaming requests stay "loading" forever (`crashcontext.log`: `Status: 3`, `Out of memory: No`), then the game freezes or crashes at `GTA5.exe+0x168f128`. During the stall the main thread spins in FEX-JIT code. About 80 worker threads sleep in `NtWaitForSingleObject → fsync_wait_objects` and never wake up. With server-side sync it never happens. Reported to Valve: [ValveSoftware/Proton#37](https://github.com/ValveSoftware/Proton/issues/37). Possibly related: [FEX-Emu/FEX#6073](https://github.com/FEX-Emu/FEX/issues/6073).
 
-When a new Proton ARM64 / FEX ships, try removing `PROTON_NO_FSYNC` from the profile to get the fast mode back.
+Root cause found later: the fsync objects the threads wait on are never signaled (state 0); an external FUTEX_WAKE doesn't help. With **FEX-2612** (shipped here) no stall was seen, so the installer now uses fsync with it. If you still get stalls, add `"PROTON_NO_FSYNC": "1"` to the GTA profile env in `/etc/armada/game-tweaks.json`.
 
 ## Things that did *not* help
 
-Proton Experimental ARM64, Proton CachyOS ARM64, x86_64 Proton through Steam's FEX compat tool (the Rockstar Launcher showed a white window and used ~3× the RAM), DXVK 1.10.3, FEX `MemcpySetTSO`/`VectorTSO`, ntsync, wineserver at realtime priority, the prime core at stock clock + thread pinning (+0–2 fps, +10 °C), CPU at stock clocks (80 °C), DirectX 10, Box64 (it can't replace FEX inside Proton ARM64), moving Rockstar helpers to LITTLE cores.
+Proton Experimental ARM64, Proton CachyOS ARM64, x86_64 Proton through Steam's FEX compat tool (the Rockstar Launcher showed a white window and used ~3× the RAM), DXVK 1.10.3, FEX `MemcpySetTSO`/`VectorTSO`, ntsync, wineserver at realtime priority, the prime core at its full 2.96 GHz stock clock (+0–2 fps, +10 °C; now capped by the temperature curve instead), CPU at stock clocks (80 °C), DirectX 10, Box64 (it can't replace FEX inside Proton ARM64), moving Rockstar helpers to LITTLE cores.
 
 ## Uninstall
 
@@ -99,7 +103,9 @@ Fa partire **GTA V Legacy (Steam)** su ArmadaOS (testato su Retroid Pocket 6, 12
 
 - **Crash all'avvio** → DXVK **x86_64** di Proton nella cartella del gioco (gli hook x86 dell'overlay Rockstar mandavano in crash la DXGI ARM64).
 - **RAM esaurita e blocco dell'RP6** → `dxvk.conf` limita la "VRAM" a 2 GB (Turnip dichiara 8,4 GB e GTA riempiva la RAM di texture).
-- **Texture che non si caricano, respawn bloccato** → sincronizzazione lato server (`PROTON_NO_NTSYNC=1` + `PROTON_NO_FSYNC=1`). Con fsync si arriva a 25-31 fps, ma il gioco si blocca: è un bug di FEX/Proton, segnalato su [Proton#37](https://github.com/ValveSoftware/Proton/issues/37).
+- **Texture che non si caricano, respawn bloccato con fsync** → bug del FEX incluso in Proton (segnalato su [Proton#37](https://github.com/ValveSoftware/Proton/issues/37)). L'installatore mette **FEX-2612** (compilato per Snapdragon 8 Gen 2) e usa fsync: 28-30 fps a piedi a ~66 °C, nessun blocco visto. Su altre CPU resta il FEX di Proton con sincronizzazione lato server (più lenta ma stabile).
+- **Grafica preimpostata**: 720p, effetti GPU alti (MSAA 2×, SSAO, ombre morbide, acqua, shader, post FX, filtro 16×), texture **Normali** (Alte esauriscono la memoria), erba/riflessi/particelle/popolazione bassi. Backup delle tue impostazioni conservato.
+- **Ventola**: curva "moderate" che sale dai 55 °C, per restare intorno ai 65 °C. Il file originale viene ripristinato con `./uninstall.sh`.
 - **Calore** → CPU `medium`; durante il gioco `gta-boost` mette il governor `ondemand`, la GPU on demand fino a 550 MHz, i core grandi a max 1,65 GHz e il core prime su una curva di temperatura (2,48 GHz sotto i 63 °C → 2,09 GHz sopra i 67 °C, solo frequenze stock). Il thread principale di GTA (seriale) ha il core prime tutto per sé, gli altri thread vanno sui core grandi. Thread audio a priorità alta, launcher in una gabbia di memoria da 1 GB, swappiness 80.
 - **Il launcher Rockstar sprecava ~130% di CPU sui core grandi** (il suo Chromium) → dopo 5 minuti dall'avvio `gta-boost` lo sposta sui core piccoli a priorità minima: 6-8 °C in meno e minimi più alti.
 - **Launcher Rockstar: "impossibile connettersi ai servizi Rockstar" dopo un aggiornamento** → il servizio, tradotto da zero da FEX, impiega più dei 10 s concessi da Wine: l'installatore porta il limite a 60 s (`ServicesPipeTimeout`).

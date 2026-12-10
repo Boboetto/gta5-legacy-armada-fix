@@ -13,6 +13,17 @@ for lib in $(grep -oP '"path"\s*"\K[^"]+' "$STEAM/steamapps/libraryfolders.vdf")
   done
 done
 rm -fv "$STEAM"/steamapps/common/Proton*ARM64*/files/share/fex-emu/AppConfig/GTA5.exe.json
+# FEX-2612 -> Proton's original FEX
+for b in "$STEAM"/steamapps/common/Proton*ARM64*/files/lib/wine/aarch64-*/lib*fex.*.gta5fix.bak; do
+  [ -f "$b" ] && mv -fv "$b" "${b%.gta5fix.bak}"
+done
+# graphics settings back to yours
+for lib in $(grep -oP '"path"\s*"\K[^"]+' "$STEAM/steamapps/libraryfolders.vdf"); do
+  x="$lib/steamapps/compatdata/$APPID/pfx/drive_c/users/steamuser/Documents/Rockstar Games/GTA V/settings.xml"
+  [ -f "$x.gta5fix.bak" ] && mv -fv "$x.gta5fix.bak" "$x"
+done
+# power profile (fan curve, underclock) back to what it was before the first install
+[ -f /etc/armada/power-profiles.conf.gta5fix.bak ] && sudo mv -fv /etc/armada/power-profiles.conf.gta5fix.bak /etc/armada/power-profiles.conf && armada-power reload >/dev/null 2>&1
 
 sudo systemctl disable --now gta-boost.service 2>/dev/null
 sudo rm -fv /etc/systemd/system/gta-boost.service /etc/gta-boost/gta-boost
@@ -44,5 +55,5 @@ if grep -q 'gta5-legacy-armada-fix' /etc/systemd/zram-generator.conf 2>/dev/null
   fi
   echo "  restored original zram settings (active after reboot)"
 fi
-echo "Uninstalled. The Balanced power profile keeps medium/schedutil; change it in Armada if you like."
+echo "Uninstalled. Power profile restored from the backup made at install time (if any)."
 echo "Swapfile, if created: sudo systemctl disable --now var-swapfile.swap && sudo rm /var/swapfile"

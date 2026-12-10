@@ -1,0 +1,12 @@
+FEX-Emu FEX-2612 (https://github.com/FEX-Emu/FEX, tag FEX-2612), MIT license (LICENSE).
+Built for Proton 11.0 (ARM64) on Retroid Pocket 6 / Snapdragon 8 Gen 2.
+  libarm64ecfex.dll, libwow64fex.dll: CMake Release, BUILD_STEAM_SUPPORT=ON (the code cache goes to
+    Steam's shader cache folder), CFLAGS/CXXFLAGS = -march=armv8.5-a+fp16+dotprod+i8mm+bf16+rcpc+crypto -mtune=cortex-x3
+  libarm64ecfex.so, libwow64fex.so: matching unix side, glibc 2.34, generic flags.
+Needs a CPU with i8mm/dotprod (Snapdragon 8 Gen 2 and newer); install.sh checks /proc/cpuinfo.
+Why: with Proton's bundled FEX, fsync stalled (threads waiting forever on a futex); with FEX-2612 no stall seen.
+sha256:
+22479fc368f2ddae5cdffb788b80e4404072aa8d4732f11b6b309d0701f01cb4  libarm64ecfex.dll
+2e4cde77bf936e9eeb085aad2658cdb8a9d0ba2f0f50159e832ebb6b28282a1f  libwow64fex.dll
+ca385553c349bd2f785a4f9f8f5efb8d0076439a4a65403d7503d91209f7991c  libarm64ecfex.so
+3e4eb0d8fabf026002b6c72f47b587666a8708c0d8d1d63b48b6b3676a9615f5  libwow64fex.so
