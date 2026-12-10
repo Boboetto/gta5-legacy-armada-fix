@@ -1,0 +1,9 @@
+DXVK v3.2.1 (commit 83247ae03db742faee609d31619a86dcdbfe0a3e), ARM64X build
+Built with DXVK's own build-arm64x.txt cross file (same approach as Proton's Makefile, -marm64x),
+toolchain mstorsjo llvm-mingw 20261202. Unmodified source. License: zlib/libpng (see LICENSE).
+sha256:
+f21bbf3ad4efe5a3b2828f5522e724d9499b222aa88c6038b1c97719132ec82d  dxgi.dll
+72ee0eb62be39f49f44ac94726e67ef7bd83c68c9c5c8e0d783ee7f6f4c95873  d3d11.dll
+Why: an x86_64 GTA5.exe under Wine ARM64EC can load ARM64X DLLs, so DXVK's own CPU work
+(D3D11 -> Vulkan) runs natively instead of through FEX. Needs the -nobattleye launch option
+(with BattlEye/overlay hooks, ARM64X dxgi.dll crashed with 0xC000001D).

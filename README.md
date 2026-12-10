@@ -28,6 +28,9 @@ Story Mode only. GTA Online does not work on Linux (BattlEye, Rockstar's choice)
 | Rockstar Launcher: "unable to connect to the Rockstar Games Services" after a launcher update | The new `RockstarService.exe` must be translated by FEX from scratch and takes longer than Wine's 10 s service start timeout (error 1053) | `ServicesPipeTimeout` = 60 s in the game's prefix registry (the installer sets it) |
 | Audio crackling when driving | The emulated game mixes audio late when the CPU is busy | `PULSE_LATENCY_MSEC=100` and a 25 fps cap (some CPU headroom) |
 | BattlEye running for nothing | Only GTA Online needs it, and it doesn't work on Linux anyway | Official launch option `-nobattleye` (Rockstar added it in 2024 for Story Mode) |
+| DXVK itself was emulated | Proton's ARM64X DXVK crashed (0xC000001D: BattlEye/overlay hooks patching it), so we used the x86_64 one, which runs through FEX | With `-nobattleye`, a **native ARM64X DXVK 3.2.1** works: the D3D11→Vulkan work runs natively. Shipped in `files/dxvk-arm64x/` (unmodified upstream source, see BUILD.txt) and installed only if `-nobattleye` is set |
+| Audio emulated, crackling on explosions | GTA installs Microsoft's x86-64 `XAudio2_7.dll` in the prefix, so all audio mixing runs through FEX | Replaced with Proton's native ARM64X XAudio2 (FAudio), plus a DLL override; the original is backed up |
+| Thread ping-pong with wineserver | Default scheduler | Armada's per-game `"scheduler": "lavd"` (sched_ext LAVD, made for the Steam Deck) |
 | RAM slowly disappears over a day of play | Every game session leaves ~25 MB `u1000-Shm_*` segments in `/dev/shm` (RAM). We found **3 GB** lost there | `gta-boost` deletes orphaned (unused) segments when GTA exits |
 | Big fps dips in every new area, every session | FEX caps its translated-code disk cache at **1 GiB** (`DiskCacheMaxFileSize`) and then stops caching. GTA hits it, so new code is re-translated each time. | `FEX_DISKCACHEMAXFILESIZE=4294967296` (4 GiB). It gets better over sessions as the cache fills. |
 | Anti-tamper code is expensive to emulate | GTA5.exe is self-modifying (protection), and FEX keeps checking/re-translating it | `SMCChecks: none` **for GTA5.exe only** via Proton's `files/share/fex-emu/AppConfig/GTA5.exe.json`. Setting `FEX_SMCCHECKS=none` globally crashes the Rockstar Launcher (Chromium JIT). |
@@ -66,7 +69,7 @@ cd gta5-legacy-armada-fix
 
 Keep the launch options Armada sets (`/usr/libexec/armada/armada-game-launch %command%`) and **Proton 11.0 (ARM64)**.
 
-**In-game settings (measured 16–27 fps):** 1280×720, DirectX 11, FXAA on, anisotropic 16x, textures **Normal**, shaders High, post-FX Very High, shadows High with soft shadows off, reflections and particles Normal. Grass Normal, distance scaling 0, population density ~0.3, **Population Variety 1.0**, MSAA off, Rockstar Editor replay buffer at minimum. **"Ignore suggested limits" off.** In Steam → Properties → General, set the game resolution to Default (it may be forced to 640×360).
+**In-game settings:** 1600×900 (or 1280×720 for the coolest), DirectX 11, FXAA on, anisotropic 16x, textures **Normal**, shaders High, post-FX Very High, shadows High with soft shadows off, reflections and particles Normal. Grass Normal, distance scaling 0, population density ~0.3, **Population Variety 1.0**, MSAA off, Rockstar Editor replay buffer at minimum. **"Ignore suggested limits" off.** In Steam → Properties → General, set the game resolution to Default (it may be forced to 640×360).
 
 > ⚠️ "Verify integrity of game files" deletes `dxgi.dll`/`d3d11.dll`/`dxvk.conf`, and a Proton update may delete the FEX `AppConfig`. Run `./install.sh` again after either one.
 
@@ -102,6 +105,9 @@ Fa partire **GTA V Legacy (Steam)** su ArmadaOS (testato su Retroid Pocket 6, 12
 - **Launcher Rockstar: "impossibile connettersi ai servizi Rockstar" dopo un aggiornamento** → il servizio, tradotto da zero da FEX, impiega più dei 10 s concessi da Wine: l'installatore porta il limite a 60 s (`ServicesPipeTimeout`).
 - **Audio che scoppietta in macchina** → buffer audio a 100 ms e limite a 25 fps.
 - **Opzioni di avvio consigliate:** `/usr/libexec/armada/armada-game-launch %command% -nobattleye` (opzione ufficiale Rockstar: BattlEye serve solo per GTA Online).
+- **DXVK nativo ARM64X** (con `-nobattleye`): la traduzione DirectX → Vulkan non passa più dall'emulatore.
+- **Audio nativo**: l'XAudio2 x86 di Microsoft (emulato) sostituito con quello ARM64X di Proton → meno CPU e meno scoppiettii.
+- **Scheduler LAVD** di Armada per GTA.
 - **RAM che sparisce dopo tante sessioni** → ogni sessione lasciava ~25 MB in `/dev/shm` (memoria RAM): trovati 3 GB persi. `gta-boost` li pulisce alla chiusura di GTA.
 - **Cali di fps in ogni zona nuova** → la cache del codice tradotto di FEX era limitata a 1 GB e poi smetteva di salvare: alzata a 4 GB (`FEX_DISKCACHEMAXFILESIZE`). Migliora di sessione in sessione.
 - **Protezione anti-manomissione costosa sotto emulazione** → `SMCChecks: none` **solo per GTA5.exe** (file `AppConfig/GTA5.exe.json` di Proton). Non globale: farebbe crashare il launcher.

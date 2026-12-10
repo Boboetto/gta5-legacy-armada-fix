@@ -7,6 +7,10 @@ STEAM="$HOME/.local/share/Steam"
 for lib in $(grep -oP '"path"\s*"\K[^"]+' "$STEAM/steamapps/libraryfolders.vdf"); do
   d="$lib/steamapps/common/Grand Theft Auto V"
   [ -f "$d/GTA5.exe" ] && rm -fv "$d/dxgi.dll" "$d/d3d11.dll" "$d/dxvk.conf"
+  s32="$lib/steamapps/compatdata/271590/pfx/drive_c/windows/system32"
+  for x in XAudio2_7.dll x3daudio1_7.dll; do
+    [ -f "$s32/$x.gta5fix.bak" ] && mv -fv "$s32/$x.gta5fix.bak" "$s32/$x"
+  done
 done
 rm -fv "$STEAM"/steamapps/common/Proton*ARM64*/files/share/fex-emu/AppConfig/GTA5.exe.json
 
