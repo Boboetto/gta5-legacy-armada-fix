@@ -31,16 +31,19 @@ prime_curve() {
 # Main-thread isolation: GTA's main thread is serial (~100% of one core) and can't be split,
 # but it can get the prime core (cpu7) all to itself: every other GTA thread and wineserver
 # go to the big cores 3-6, the main thread is pinned to 7.
+# The main thread is the process's first thread (tid == pid): profiling showed it is the game loop;
+# picking "the busiest thread over 15 s" flapped between threads.
 declare -A tprev
+gta_pid() {   # the real game: the GTA5.exe with the most threads
+  local p best="" n max=0
+  for p in $(pgrep -x GTA5.exe); do n=$(ls /proc/$p/task 2>/dev/null | wc -l); [ $n -gt $max ] && max=$n && best=$p; done
+  echo $best
+}
 pin_main() {
-  local g t id v best=0 main="" d; g=$(pgrep -x GTA5.exe | tail -1); [ -n "$g" ] || return
+  local g t id main; g=$(gta_pid); [ -n "$g" ] || return
+  main=$g
   declare -A tnow
-  for t in /proc/$g/task/*; do id=${t##*/}
-    v=$(awk '{print $14+$15}' $t/stat 2>/dev/null) || continue; tnow[$id]=$v
-    d=$(( v - ${tprev[$id]:-$v} )); [ $d -gt $best ] && best=$d && main=$id
-  done
-  tprev=(); for id in "${!tnow[@]}"; do tprev[$id]=${tnow[$id]}; done
-  [ -n "$main" ] || return
+  for t in /proc/$g/task/*; do tnow[${t##*/}]=1; done
   for id in "${!tnow[@]}"; do
     if [ "$id" = "$main" ]; then taskset -p -c 7 $id >/dev/null 2>&1
     else taskset -p -c 3-6 $id >/dev/null 2>&1; fi
@@ -65,11 +68,23 @@ clean_shm() {
 # Audio threads (FAudio mixer + winepulse client) get a higher priority so they aren't starved
 # when the CPU is saturated: fewer audio crackles on explosions.
 boost_audio() {
-  local g t; g=$(pgrep -x GTA5.exe | tail -1); [ -n "$g" ] || return
+  local g t; g=$(gta_pid); [ -n "$g" ] || return
   for t in /proc/$g/task/*; do
     case "$(cat $t/comm 2>/dev/null)" in
       FAudio_AudioCli|audio_client_ma|wine_mmdevapi_n) renice -n -15 -p "${t##*/}" >/dev/null 2>&1 ;;
     esac
+  done
+}
+# Streaming threads (they load the world from disk: one reader reads GBs, its helpers decompress)
+# get priority -5: when the big cores are contended they go first, so distant objects and textures
+# arrive sooner. No extra heat or fps cost. Found by bytes read from disk (not by name: under Wine all
+# threads are called GTA5.exe); the main thread is excluded. Audio stays higher (-15).
+STREAM_MIN_MB=300
+boost_stream() {
+  local g t id r; g=$(gta_pid); [ -n "$g" ] || return
+  for t in /proc/$g/task/*; do id=${t##*/}; [ "$id" = "$g" ] && continue
+    r=$(awk '/^read_bytes/{print int($2/1048576)}' $t/io 2>/dev/null)
+    [ "${r:-0}" -ge $STREAM_MIN_MB ] && renice -n -5 -p $id >/dev/null 2>&1
   done
 }
 # Memory "fence" for the Rockstar Launcher: above LAUNCHER_MEM the kernel swaps (zram) the
@@ -99,6 +114,7 @@ while true; do
     fi
     prime_curve
     [ $((t % 15)) -lt 3 ] && { boost_audio; pin_main; }
+    [ $((t % 30)) -lt 3 ] && boost_stream
     t=$((t + 3))
     [ $t -ge $LAUNCHER_DELAY ] && [ $(( (t - LAUNCHER_DELAY) % 30 )) -lt 3 ] && tame_launcher
     # every 5 min after LAUNCHER_DELAY: idle launcher/Social Club pages -> zram (~1.5-2 GB of RAM back to GTA)
