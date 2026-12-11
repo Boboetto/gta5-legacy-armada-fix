@@ -2,7 +2,7 @@
 
 Makes **Grand Theft Auto V Legacy (Steam, appid 271590)** start, stay stable and stay cool on ArmadaOS with Proton ARM64 + FEX.
 
-Tested on: **Retroid Pocket 6 (Snapdragon 8 Gen 2 / SM8550, Adreno 740, 12 GB RAM)**, ArmadaOS 20261109, Proton 11.0-3 (ARM64), Mesa Turnip 26.2.6, kernel 7.2.
+Tested on: **Retroid Pocket 6 (Snapdragon 8 Gen 2 / SM8550, Adreno 740, 12 GB RAM)**, ArmadaOS 20261109, Proton 11.0-3 (ARM64) + FEX-2612, Mesa Turnip 26.2.6 / 26.3.2, kernel 7.2. Balanced profile, stock clocks or lower (nothing overclocked).
 
 🇮🇹 [Italiano più sotto](#italiano)
 
@@ -10,7 +10,7 @@ Tested on: **Retroid Pocket 6 (Snapdragon 8 Gen 2 / SM8550, Adreno 740, 12 GB RA
 
 | Config | fps | SoC temp | Power | Freezes |
 |---|---|---|---|---|
-| **Default on Snapdragon 8 Gen 2**: fsync + FEX-2612 + native DXVK/XAudio2 + `gta-boost` caps | **28–30 on foot (min ~21)**, ~16–25 fast driving (900p test; 720p preset now default) | ~66 °C | ~6–8 W | none seen in ~20 min sessions |
+| **Default on Snapdragon 8 Gen 2**: 720p, **High textures**, GPU effects high, fsync + FEX-2612 + native DXVK/XAudio2 + `gta-boost` | **30 fps (the cap) most of the time, on foot and driving**; mid-20s in the busiest downtown streets | **63 °C avg, 69 °C max** | **~7.5 W** in game (~5.7 W in menus), ≈3 h battery | none in 45 min (Game Mode) |
 | Fallback (other CPUs / Proton versions): server-side sync + Proton's FEX | ~16–27 | ~62–67 °C | ~5–6 W | none seen |
 | Old: fsync with Proton's bundled FEX | ~25–31 | ~70–80 °C | ~8–10 W | **yes**, after 3–30 min (see Known issue) |
 
