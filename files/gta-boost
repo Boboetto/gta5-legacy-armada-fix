@@ -98,7 +98,16 @@ tame_launcher() {
     echo "$p" > "$LCG/cgroup.procs" 2>/dev/null
   done
 }
-on=0; t=0
+# Wine/Proton helper processes that are not the game (device/input host, accessibility, desktop,
+# services, Steam bridge): measured 2026-12-11 eating ~1 big core next to GTA (winedevice ~45%,
+# xalia ~18%). They go to the little cores right away (nothing time-critical there).
+tame_helpers() {
+  local p
+  for p in $(pgrep -f '^[A-Za-z]:\\windows\\system32\\(winedevice|explorer|services|plugplay|svchost|rpcss|tabtip|steam)\.exe|xalia'); do
+    taskset -a -p -c 0-2 "$p" >/dev/null 2>&1; renice -n 10 -p "$p" >/dev/null 2>&1
+  done
+}
+on=0; gta_start=0; last15=0; last30=0; last300=0
 while true; do
   if pgrep -x GTA5.exe >/dev/null; then
     if [ $on = 0 ] || armada-power status 2>/dev/null | grep -q '^gpu_level=manual' \
@@ -109,16 +118,18 @@ while true; do
       echo $((GPU_MAX_MHZ * 1000000)) > $GPUF 2>/dev/null
       echo $BIG_MAX_KHZ > $BIGF 2>/dev/null; echo $prime_now > $PRIMEF 2>/dev/null
       setgov $GOVERNOR
-      [ $on = 0 ] && t=0
+      [ $on = 0 ] && { gta_start=$(date +%s); last15=0; last30=0; last300=$gta_start; }
       on=1
     fi
     prime_curve
-    [ $((t % 15)) -lt 3 ] && { boost_audio; pin_main; }
-    [ $((t % 30)) -lt 3 ] && boost_stream
-    t=$((t + 3))
-    [ $t -ge $LAUNCHER_DELAY ] && [ $(( (t - LAUNCHER_DELAY) % 30 )) -lt 3 ] && tame_launcher
+    # wall-clock timers: the loop takes more than 3 s with GTA's ~150 threads, so counting
+    # iterations made "5 minutes" last ~10 (the launcher was never tamed in short sessions)
+    now=$(date +%s); el=$((now - gta_start))
+    [ $((now - last15)) -ge 15 ] && { boost_audio; pin_main; tame_helpers; last15=$now; }
+    [ $((now - last30)) -ge 30 ] && { boost_stream; last30=$now
+      [ $el -ge $LAUNCHER_DELAY ] && tame_launcher; }
     # every 5 min after LAUNCHER_DELAY: idle launcher/Social Club pages -> zram (~1.5-2 GB of RAM back to GTA)
-    [ $t -ge $LAUNCHER_DELAY ] && [ $(( (t - LAUNCHER_DELAY) % 300 )) -lt 3 ] && python3 -I /etc/gta-boost/pageout.py
+    [ $el -ge $LAUNCHER_DELAY ] && [ $((now - last300)) -ge 300 ] && { python3 -I /etc/gta-boost/pageout.py; last300=$now; }
   elif [ $on = 1 ]; then
     armada-power gpu-auto >/dev/null 2>&1
     setgov schedutil

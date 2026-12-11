@@ -88,7 +88,7 @@ fi
 # 3. Armada per-game profile + Balanced power profile (root)
 say "Writing Armada game profile and power profile (sudo)…"
 sudo python3 -I - "$APPID" "$FSYNC" "$TURNIP" <<'PY'
-import json, os, sys
+import glob, json, os, sys
 appid = sys.argv[1]
 fsync = sys.argv[2] == "1"
 turnip = sys.argv[3] == "1"
@@ -128,8 +128,16 @@ data["games"][appid] = {
         # FEX caps its translated-code disk cache at 1 GiB and then STOPS caching:
         # GTA fills it, so every new area was re-translated each session. Allow 4 GiB.
         "FEX_DISKCACHEMAXFILESIZE": "4294967296",
+        # Proton's Xalia (accessibility helper) used ~18% of a big core next to GTA for nothing
+        "PROTON_USE_XALIA": "0",
     },
 }
+# A steady 30 fps cap: with the launcher off the big cores GTA can run above 30 in places and the
+# SoC passes 70 C. The ARM64X DXVK ignores DXVK_FRAME_RATE, so the cap comes from MangoHud's
+# limiter (no overlay shown). Works in Desktop and Game Mode.
+if glob.glob("/usr/share/vulkan/implicit_layer.d/MangoHud*.json"):
+    data["games"][appid]["env"]["MANGOHUD"] = "1"
+    data["games"][appid]["env"]["MANGOHUD_CONFIG"] = "fps_limit=30,fps_limit_method=late,no_display"
 old_env.pop("DISABLE_GAMESCOPE_WSI", None)  # v2.2 and older; no longer needed (black screen on exit)
 old_env.pop("PROTON_NO_FSYNC", None)
 if turnip:
