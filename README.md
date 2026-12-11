@@ -43,7 +43,7 @@ Story Mode only. GTA Online does not work on Linux (BattlEye, Rockstar's choice)
 
 - DXVK in the game folder: native ARM64X 3.2.1 with `-nobattleye` (else Proton's x86_64 one) + [`files/dxvk.conf`](files/dxvk.conf) (VRAM cap, 2 shader-compiler threads, `relaxedBarriers`, `cachedDynamicResources`)
 - **FEX-2612** ([`files/fex-2612`](files/fex-2612), MIT, build flags in BUILD.txt) into Proton 11.0 (ARM64), originals kept as `*.gta5fix.bak`. Only on CPUs with i8mm/dotprod (Snapdragon 8 Gen 2 class); then Wine sync = **fsync**. Otherwise Proton's FEX + server-side sync
-- Armada profile in `/etc/armada/game-tweaks.json`: FEX `fast`, LAVD scheduler, all cores, `DXVK_FRAME_RATE=25`, `PULSE_LATENCY_MSEC=100`, `PROTON_NO_NTSYNC=1` (+ `PROTON_NO_FSYNC=1` only in fallback), native XAudio2 override, `FEX_DISKCACHEPRUNESTALEENTRIES=0`
+- Armada profile in `/etc/armada/game-tweaks.json`: FEX `fast`, LAVD scheduler, **big cores + Wine CPU topology** (GTA sees 5 cores; little cores free), gamescope nice -20, **Mesa 26.3.2 Turnip** ([`files/turnip-26.3.2`](files/turnip-26.3.2), MIT) as Armada user driver, `DXVK_FRAME_RATE=25`, `PULSE_LATENCY_MSEC=100`, `PROTON_NO_NTSYNC=1` (+ `PROTON_NO_FSYNC=1` only in fallback), native XAudio2 override, `FEX_DISKCACHEPRUNESTALEENTRIES=0`
 - native ARM64X XAudio2 in the prefix; Rockstar service timeout 60 s
 - graphics preset ([`files/settings.xml`](files/settings.xml), only the graphics block + resolution, backup kept): 1280×720, MSAA 2× + FXAA, SSAO/soft shadows/water/shaders/post FX high, 16× AF; textures **High**, low grass/reflections/particles/population (CPU-heavy under emulation)
 - `FEX_DISKCACHEMAXFILESIZE=4294967296` in the profile, and `AppConfig/GTA5.exe.json` with `SMCChecks: none` inside Proton ARM64 (GTA only)

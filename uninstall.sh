@@ -13,6 +13,7 @@ for lib in $(grep -oP '"path"\s*"\K[^"]+' "$STEAM/steamapps/libraryfolders.vdf")
   done
 done
 rm -fv "$STEAM"/steamapps/common/Proton*ARM64*/files/share/fex-emu/AppConfig/GTA5.exe.json
+rm -rf "$HOME/.local/share/armada/turnip/mesa2632"
 # FEX-2612 -> Proton's original FEX
 for b in "$STEAM"/steamapps/common/Proton*ARM64*/files/lib/wine/aarch64-*/lib*fex.*.gta5fix.bak; do
   [ -f "$b" ] && mv -fv "$b" "${b%.gta5fix.bak}"
