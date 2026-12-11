@@ -4,8 +4,9 @@
 # - while GTA5.exe runs:
 #     GPU scales on demand but never above GPU_MAX_MHZ (the CPU is the bottleneck)
 #     CPU governor "ondemand" (jumps to full speed when loaded, drops fast when idle)
-#     after LAUNCHER_DELAY s, the Rockstar Launcher (its Chromium burns ~130% CPU) goes to
-#     the little cores at lowest priority. Not earlier: Story Mode loading talks to it.
+#     from GTA start the Rockstar Launcher is kept off cpu7 (nice 10); after LAUNCHER_DELAY s
+#     (its Chromium burns ~130% CPU) it goes to the little cores at lowest priority. Story Mode
+#     loading still talks to it, so it is slowed down, never stopped.
 # - when GTA exits: everything back to the power profile defaults, and orphaned shared-memory
 #   files are removed from /dev/shm (RAM!). Each Steam/Proton game session leaves ~25 MB
 #   "u<uid>-Shm_*" segments behind; after a day of restarts we found 3 GB of RAM lost there.
@@ -16,17 +17,30 @@ BIG_MAX_KHZ=1651200
 PRIME_MAX_KHZ=2476800
 # Prime-core curve: full 2.48 GHz while cool, steps down ever faster as the SoC nears 67 C
 # (max of all thermal zones). 1 C hysteresis going back up. Never above PRIME_MAX_KHZ.
-PRIME_CURVE="63000:2476800 65500:2342400 67000:2227200 999999:2092800"
+# v3.2: one more step above 69.5 C (a 72 C peak was measured with GTA + launcher at 30 fps)
+PRIME_CURVE="63000:2476800 65500:2342400 67000:2227200 69500:2092800 999999:1977600"
 prime_now=$PRIME_MAX_KHZ
+# Big-core curve (v3.1): with the launcher off the big cores GTA uses ~3 cores and the SoC
+# reached 70-71 C at 30 fps; the big cores now step down too, same 1 C hysteresis.
+BIG_CURVE="65000:1651200 67000:1536000 68500:1401600 69500:1286400 999999:1171200"
+big_now=$BIG_MAX_KHZ
 socmax() { cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | sort -n | tail -1; }
 prime_curve() {
-  local T e lim f want=2092800; T=$(socmax)
+  local T e lim f want=1977600; T=$(socmax)
   for e in $PRIME_CURVE; do lim=${e%%:*}; f=${e##*:}
     # going up in frequency requires 1 C below the threshold
     if [ "$f" -gt "$prime_now" ]; then lim=$((lim - 1000)); fi
     if [ "$T" -lt "$lim" ]; then want=$f; break; fi
   done
   [ "$want" != "$prime_now" ] && prime_now=$want && echo $want > $PRIMEF 2>/dev/null
+}
+big_curve() {
+  local T e lim f want=1171200; T=$(socmax)
+  for e in $BIG_CURVE; do lim=${e%%:*}; f=${e##*:}
+    if [ "$f" -gt "$big_now" ]; then lim=$((lim - 1000)); fi
+    if [ "$T" -lt "$lim" ]; then want=$f; break; fi
+  done
+  [ "$want" != "$big_now" ] && big_now=$want && echo $want > $BIGF 2>/dev/null
 }
 # Main-thread isolation: GTA's main thread is serial (~100% of one core) and can't be split,
 # but it can get the prime core (cpu7) all to itself: every other GTA thread and wineserver
@@ -52,7 +66,7 @@ pin_main() {
 }
 BIGF=/sys/devices/system/cpu/cpufreq/policy3/scaling_max_freq
 PRIMEF=/sys/devices/system/cpu/cpufreq/policy7/scaling_max_freq
-LAUNCHER_DELAY=300
+LAUNCHER_DELAY=90
 GPUF=/sys/class/devfreq/3d00000.gpu/max_freq
 echo always > /sys/kernel/mm/transparent_hugepage/hugepages-64kB/enabled 2>/dev/null
 setgov() { busctl --system set-property org.armada.Power /org/armada/Power org.armada.Power1 CpuScalingGovernor s "$1" 2>/dev/null; }
@@ -85,6 +99,9 @@ boost_stream() {
   for t in /proc/$g/task/*; do id=${t##*/}; [ "$id" = "$g" ] && continue
     r=$(awk '/^read_bytes/{print int($2/1048576)}' $t/io 2>/dev/null)
     [ "${r:-0}" -ge $STREAM_MIN_MB ] && renice -n -5 -p $id >/dev/null 2>&1
+    # GTA itself drops its disk-reader threads ("disk$0") to nice 19; on 8 busy cores they then
+    # wait behind everything else and streaming stalls. Bring them back to normal priority.
+    case "$(cat $t/comm 2>/dev/null)" in *disk\$*) renice -n 0 -p $id >/dev/null 2>&1;; esac
   done
 }
 # Memory "fence" for the Rockstar Launcher: above LAUNCHER_MEM the kernel swaps (zram) the
@@ -92,11 +109,23 @@ boost_stream() {
 LAUNCHER_MEM=1G
 LCG=/sys/fs/cgroup/gta-launcher
 mkdir -p "$LCG" 2>/dev/null && echo "$LAUNCHER_MEM" > "$LCG/memory.high" 2>/dev/null
+# v3.2: CPU ceiling for the whole launcher group once it is tamed. Its Chromium (Social Club
+# overlay, idle in Story Mode) still burned ~200% of the little cores = heat for the whole SoC.
+LAUNCHER_CPU="50000 100000"   # 50% of one core in total
+echo "max 100000" > "$LCG/cpu.max" 2>/dev/null
+# Before LAUNCHER_DELAY: keep the launcher off cpu7 (GTA's main thread) at nice 10; measured
+# 2026-12-11 its Chromium renderer took ~42% of cpu7 during the first minutes.
+pre_tame_launcher() {
+  for p in $(pgrep -f 'Launcher\.exe|SocialClubHelper|RockstarService|PlayGTAV'); do
+    taskset -a -p -c 0-6 "$p" >/dev/null 2>&1; renice -n 10 -p $(ls /proc/$p/task 2>/dev/null) >/dev/null 2>&1
+  done
+}
 tame_launcher() {
   for p in $(pgrep -f 'Launcher\.exe|SocialClubHelper|RockstarService|PlayGTAV'); do
-    taskset -a -p -c 0-2 "$p" >/dev/null 2>&1; renice -n 19 -p "$p" >/dev/null 2>&1
+    taskset -a -p -c 0-2 "$p" >/dev/null 2>&1; renice -n 19 -p $(ls /proc/$p/task 2>/dev/null) >/dev/null 2>&1
     echo "$p" > "$LCG/cgroup.procs" 2>/dev/null
   done
+  echo "$LAUNCHER_CPU" > "$LCG/cpu.max" 2>/dev/null
 }
 # Wine/Proton helper processes that are not the game (device/input host, accessibility, desktop,
 # services, Steam bridge): measured 2026-12-11 eating ~1 big core next to GTA (winedevice ~45%,
@@ -113,19 +142,20 @@ while true; do
     if [ $on = 0 ] || armada-power status 2>/dev/null | grep -q '^gpu_level=manual' \
        || [ "$(cat /sys/devices/system/cpu/cpu7/cpufreq/scaling_governor)" != "$GOVERNOR" ] \
        || [ "$(cat $GPUF)" -gt $((GPU_MAX_MHZ * 1000000)) ] \
-       || [ "$(cat $BIGF)" -gt $BIG_MAX_KHZ ] || [ "$(cat $PRIMEF)" -gt $prime_now ]; then
+       || [ "$(cat $BIGF)" -gt $big_now ] || [ "$(cat $PRIMEF)" -gt $prime_now ]; then
       armada-power gpu-auto >/dev/null 2>&1
       echo $((GPU_MAX_MHZ * 1000000)) > $GPUF 2>/dev/null
-      echo $BIG_MAX_KHZ > $BIGF 2>/dev/null; echo $prime_now > $PRIMEF 2>/dev/null
+      echo $big_now > $BIGF 2>/dev/null; echo $prime_now > $PRIMEF 2>/dev/null
       setgov $GOVERNOR
       [ $on = 0 ] && { gta_start=$(date +%s); last15=0; last30=0; last300=$gta_start; }
       on=1
     fi
-    prime_curve
+    prime_curve; big_curve
     # wall-clock timers: the loop takes more than 3 s with GTA's ~150 threads, so counting
     # iterations made "5 minutes" last ~10 (the launcher was never tamed in short sessions)
     now=$(date +%s); el=$((now - gta_start))
-    [ $((now - last15)) -ge 15 ] && { boost_audio; pin_main; tame_helpers; last15=$now; }
+    [ $((now - last15)) -ge 15 ] && { boost_audio; pin_main; tame_helpers; last15=$now
+      [ $el -lt $LAUNCHER_DELAY ] && pre_tame_launcher; }
     [ $((now - last30)) -ge 30 ] && { boost_stream; last30=$now
       [ $el -ge $LAUNCHER_DELAY ] && tame_launcher; }
     # every 5 min after LAUNCHER_DELAY: idle launcher/Social Club pages -> zram (~1.5-2 GB of RAM back to GTA)
@@ -134,7 +164,8 @@ while true; do
     armada-power gpu-auto >/dev/null 2>&1
     setgov schedutil
     armada-power reload >/dev/null 2>&1   # restores profile caps (CPU, GPU max)
-    prime_now=$PRIME_MAX_KHZ; tprev=()
+    prime_now=$PRIME_MAX_KHZ; big_now=$BIG_MAX_KHZ; tprev=()
+    echo "max 100000" > "$LCG/cpu.max" 2>/dev/null
     sleep 20; pgrep -x GTA5.exe >/dev/null || clean_shm
     on=0
   fi
