@@ -129,11 +129,17 @@ tame_launcher() {
 }
 # Wine/Proton helper processes that are not the game (device/input host, accessibility, desktop,
 # services, Steam bridge): measured 2026-12-11 eating ~1 big core next to GTA (winedevice ~45%,
-# xalia ~18%). They go to the little cores right away (nothing time-critical there).
+# xalia ~18%). They go to the little cores right away.
 tame_helpers() {
   local p
   for p in $(pgrep -f '^[A-Za-z]:\\windows\\system32\\(winedevice|explorer|services|plugplay|svchost|rpcss|tabtip|steam)\.exe|xalia'); do
-    taskset -a -p -c 0-2 "$p" >/dev/null 2>&1; renice -n 10 -p "$p" >/dev/null 2>&1
+    taskset -a -p -c 0-2 "$p" >/dev/null 2>&1
+    # winedevice hosts winebus = the game controller (v3.2: at nice 10 on busy little cores the
+    # DualSense sometimes missed inputs); it gets -5 on all threads, the rest nice 10.
+    case "$(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null)" in
+      *winedevice*) renice -n -5 -p $(ls /proc/$p/task 2>/dev/null) >/dev/null 2>&1;;
+      *) renice -n 10 -p $(ls /proc/$p/task 2>/dev/null) >/dev/null 2>&1;;
+    esac
   done
 }
 on=0; gta_start=0; last15=0; last30=0; last300=0
