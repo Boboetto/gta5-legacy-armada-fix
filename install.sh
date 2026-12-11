@@ -247,6 +247,7 @@ fi
 say "Installing gta-boost service (sudo)…"
 sudo install -Dm755 "$SRC/gta-boost" /etc/gta-boost/gta-boost
 sudo install -Dm755 "$SRC/pageout.py" /etc/gta-boost/pageout.py
+sudo install -Dm755 "$SRC/cpu7.py" /etc/gta-boost/cpu7.py
 sudo install -Dm644 "$SRC/gta-boost.service" /etc/systemd/system/gta-boost.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now gta-boost.service
