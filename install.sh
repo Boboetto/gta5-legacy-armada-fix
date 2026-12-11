@@ -76,12 +76,22 @@ else
   echo "    (FEX-2612 skipped: needs Proton 11.0 (ARM64) and a Snapdragon 8 Gen 2-class CPU; using server-side sync)"
 fi
 
+# 2c. Mesa 26.3.2 Turnip as an Armada user driver (newer than the system one; stable in our tests)
+TURNIP=0
+if [ -f "$SRC/turnip-26.3.2/libvulkan_freedreno.so" ]; then
+  TD="$HOME/.local/share/armada/turnip/mesa2632"
+  mkdir -p "$TD" && cp "$SRC/turnip-26.3.2/libvulkan_freedreno.so" "$TD/" \
+    && printf '{"name":"Mesa 26.3.2 (custom RP6)"}\n' > "$TD/meta.json" && TURNIP=1
+  say "Turnip 26.3.2 installed as Armada user driver"
+fi
+
 # 3. Armada per-game profile + Balanced power profile (root)
 say "Writing Armada game profile and power profile (sudo)…"
-sudo python3 -I - "$APPID" "$FSYNC" <<'PY'
+sudo python3 -I - "$APPID" "$FSYNC" "$TURNIP" <<'PY'
 import json, os, sys
 appid = sys.argv[1]
 fsync = sys.argv[2] == "1"
+turnip = sys.argv[3] == "1"
 path = "/etc/armada/game-tweaks.json"
 data = {}
 if os.path.exists(path):
@@ -93,7 +103,12 @@ data.setdefault("global", {})
 old_env = data["games"].get(appid, {}).get("env", {})
 data["games"][appid] = {
     "name": "Grand Theft Auto V Legacy",
-    "cores": "all",
+    # big cores only (3-7, prime included) and Wine told so: GTA sizes its worker threads to the
+    # cores it sees, and the little cores stay free for the system and the launcher
+    "cores": "big",
+    "wineTopology": True,
+    # the compositor must never wait behind the game
+    "gamescopeNice": -20,
     "nice": 0,
     "fexProfile": "fast",
     # Armada starts the sched_ext LAVD scheduler while GTA runs (latency-critical chains
@@ -117,6 +132,8 @@ data["games"][appid] = {
 }
 old_env.pop("DISABLE_GAMESCOPE_WSI", None)  # v2.2 and older; no longer needed (black screen on exit)
 old_env.pop("PROTON_NO_FSYNC", None)
+if turnip:
+    data["games"][appid]["turnipDriver"] = "user:mesa2632"
 if not fsync:
     data["games"][appid]["env"]["PROTON_NO_FSYNC"] = "1"
 data["games"][appid]["env"] = {**old_env, **data["games"][appid]["env"]}

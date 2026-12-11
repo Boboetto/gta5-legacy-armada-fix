@@ -1,0 +1,5 @@
+Mesa 26.3.2 Turnip (Vulkan driver for Adreno), built from the upstream mesa-26.3.2 tag for aarch64 Linux
+(Fedora, release build, freedreno Vulkan only). License: MIT (https://docs.mesa3d.org/license.html).
+Installed by install.sh as an Armada user driver (~/.local/share/armada/turnip/mesa2632) and selected
+for GTA V via the profile key turnipDriver=user:mesa2632. Pick another driver in Armada Control anytime.
+sha256: ae470a45679976bf0f71e57523af2ba48ce513db848db8178bde7c883a694ee4
