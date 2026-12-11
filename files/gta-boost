@@ -111,7 +111,7 @@ LCG=/sys/fs/cgroup/gta-launcher
 mkdir -p "$LCG" 2>/dev/null && echo "$LAUNCHER_MEM" > "$LCG/memory.high" 2>/dev/null
 # v3.2: CPU ceiling for the whole launcher group once it is tamed. Its Chromium (Social Club
 # overlay, idle in Story Mode) still burned ~200% of the little cores = heat for the whole SoC.
-LAUNCHER_CPU="50000 100000"   # 50% of one core in total
+LAUNCHER_CPU="100000 100000"  # one full core in total (50% may have crashed the launcher, 2026-12-11)
 echo "max 100000" > "$LCG/cpu.max" 2>/dev/null
 # Before LAUNCHER_DELAY: keep the launcher off cpu7 (GTA's main thread) at nice 10; measured
 # 2026-12-11 its Chromium renderer took ~42% of cpu7 during the first minutes.
