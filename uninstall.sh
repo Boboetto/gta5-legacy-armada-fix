@@ -26,9 +26,9 @@ done
 [ -f /etc/armada/power-profiles.conf.gta5fix.bak ] && sudo mv -fv /etc/armada/power-profiles.conf.gta5fix.bak /etc/armada/power-profiles.conf && armada-power reload >/dev/null 2>&1
 
 sudo systemctl disable --now gta-boost.service 2>/dev/null
-sudo rm -fv /etc/systemd/system/gta-boost.service /etc/gta-boost/gta-boost
+sudo rm -fv /etc/systemd/system/gta-boost.service /etc/gta-boost/gta-boost /etc/gta-boost/pageout.py
 sudo systemctl daemon-reload
-sudo rm -fv /etc/sysctl.d/90-gta5-swappiness.conf && sudo sysctl -q --system
+sudo rm -fv /etc/sysctl.d/90-gta5-swappiness.conf /etc/sysctl.d/91-gta5-minfree.conf && sudo sysctl -q --system
 sudo rmdir /sys/fs/cgroup/gta-launcher 2>/dev/null
 armada-power gpu-auto >/dev/null 2>&1
 

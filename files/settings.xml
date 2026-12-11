@@ -17,7 +17,7 @@
     <MSAAFragments value="0" />
     <MSAAQuality value="0" />
     <SamplingMode value="0" />
-    <TextureQuality value="0" />
+    <TextureQuality value="1" />
     <ParticleQuality value="0" />
     <WaterQuality value="2" />
     <GrassQuality value="0" />

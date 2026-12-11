@@ -9,8 +9,8 @@
 #   that starts ramping at 55 C (keeps GTA around 65 C)
 # - gta-boost system service: GPU <= 550 MHz, big cores <= 1.65 GHz, prime core on a temperature
 #   curve, main thread alone on the prime core, launcher memory fence, audio priority; 64K mTHP
-# - GTA graphics preset: 720p, GPU-side effects up, CPU/memory-heavy ones down (backup kept)
-# - Optional (--swap): 12 GB disk swapfile + zram reduced to 4 GB
+# - GTA graphics preset: 720p, High textures, GPU-side effects up, CPU-heavy ones down (backup kept)
+# - Optional (--swap): 12 GB disk swapfile + 6 GB zram (at most 2 GB of real RAM)
 set -euo pipefail
 
 APPID=271590
@@ -193,9 +193,9 @@ else
   echo "    (GTA's Proton prefix not created yet: launch the game once, then re-run for the service timeout)"
 fi
 
-# 3d. Graphics preset (files/settings.xml): 1280x720, MSAA 2x + FXAA, SSAO/soft shadows/water/
-# shaders/post FX high, 16x AF (the GPU has room at 720p), but textures Normal (High crashes:
-# out of memory), low grass/reflections/particles/population (CPU-heavy under emulation).
+# 3d. Graphics preset (files/settings.xml): 1280x720, High textures (fit since gta-boost pushes the
+# idle launcher to zram), MSAA 2x + FXAA, SSAO/soft shadows/water/shaders/post FX high, 16x AF,
+# low grass/reflections/particles/population (CPU-heavy under emulation).
 # Only the graphics block and resolution are changed; the rest of your settings.xml stays.
 SETX="${PFX:-}/drive_c/users/steamuser/Documents/Rockstar Games/GTA V/settings.xml"
 if [ -n "${PFX:-}" ] && [ -d "$PFX/drive_c/users/steamuser" ]; then
@@ -221,12 +221,17 @@ fi
 # 4. gta-boost system service (GPU cap while GTA runs, 64K mTHP)
 say "Installing gta-boost service (sudo)…"
 sudo install -Dm755 "$SRC/gta-boost" /etc/gta-boost/gta-boost
+sudo install -Dm755 "$SRC/pageout.py" /etc/gta-boost/pageout.py
 sudo install -Dm644 "$SRC/gta-boost.service" /etc/systemd/system/gta-boost.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now gta-boost.service
 # Fedora's zram default (swappiness 180) swaps GTA's own pages too eagerly; 80 keeps them in RAM
 echo 'vm.swappiness = 80' | sudo tee /etc/sysctl.d/90-gta5-swappiness.conf >/dev/null
 sudo sysctl -q -w vm.swappiness=80
+# bigger free-memory reserve (128 MB): with High textures RAM gets tight and the kernel logged
+# "page allocation failure" for wineserver; the reserve gives it room in those moments
+echo 'vm.min_free_kbytes = 131072' | sudo tee /etc/sysctl.d/91-gta5-minfree.conf >/dev/null
+sudo sysctl -q -w vm.min_free_kbytes=131072
 
 # Old user service from v1, if present
 systemctl --user disable --now gta-tame.service 2>/dev/null || true
@@ -234,14 +239,22 @@ rm -f "$HOME/.local/bin/gta-tame" "$HOME/.config/systemd/user/gta-tame.service"
 
 # 5. Optional swap tuning
 if [ $DO_SWAP = 1 ]; then
+  # v2.8 and older used 4 GB: with 6 GB the launcher's paged-out memory stays compressed in RAM
+  # instead of spilling to the (slow) disk swapfile; still at most 2 GB of real RAM
+  if grep -q '^zram-size = 4096' /etc/systemd/zram-generator.conf 2>/dev/null \
+     && grep -q 'gta5-legacy-armada-fix' /etc/systemd/zram-generator.conf; then
+    sudo sed -i 's/^zram-size = 4096/zram-size = 6144/' /etc/systemd/zram-generator.conf
+    say "zram raised to 6 GB (active after reboot)"
+    NEED_REBOOT=1
+  fi
   if ! grep -q 'gta5-legacy-armada-fix' /etc/systemd/zram-generator.conf 2>/dev/null; then
-    say "Setting zram to 4 GB (sudo, active after reboot)…"
+    say "Setting zram to 6 GB (sudo, active after reboot)…"
     [ -f /etc/systemd/zram-generator.conf ] && sudo cp /etc/systemd/zram-generator.conf /etc/systemd/zram-generator.conf.bak
     sudo tee /etc/systemd/zram-generator.conf >/dev/null <<'EOF'
 # gta5-legacy-armada-fix: smaller zram so GTA V keeps more real RAM;
 # cold pages go to the disk swapfile (/var/swapfile). Original: zram-generator.conf.bak
 [zram0]
-zram-size = 4096
+zram-size = 6144
 zram-resident-limit = 2048
 compression-algorithm = zstd
 swap-priority = 100
@@ -276,7 +289,7 @@ say "Done! Launch GTA V Legacy from Steam."
 echo "    Recommended: Steam -> GTA V -> Properties -> Launch options, add -nobattleye at the end:"
 echo "      /usr/libexec/armada/armada-game-launch %command% -nobattleye"
 echo "    (official Rockstar option: BattlEye is only needed for GTA Online, which doesn't work on Linux)"
-echo "    Graphics are preset (720p, GPU effects high, textures Normal: do NOT use High, it runs out of memory)."
+echo "    Graphics are preset (720p, High textures, GPU effects high). If you get stutter or crashes in the city, set textures to Normal."
 echo "    Keep the Rockstar Launcher open between sessions: close only the game (avoids a login hang)."
 echo "    Proton updates replace FEX-2612 and the FEX AppConfig: run the install command again after one."
 [ "${NEED_REBOOT:-0}" = 1 ] && echo "    ⚠️  Reboot once so the new zram size takes effect."

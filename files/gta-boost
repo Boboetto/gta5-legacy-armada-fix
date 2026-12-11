@@ -101,6 +101,8 @@ while true; do
     [ $((t % 15)) -lt 3 ] && { boost_audio; pin_main; }
     t=$((t + 3))
     [ $t -ge $LAUNCHER_DELAY ] && [ $(( (t - LAUNCHER_DELAY) % 30 )) -lt 3 ] && tame_launcher
+    # every 5 min after LAUNCHER_DELAY: idle launcher/Social Club pages -> zram (~1.5-2 GB of RAM back to GTA)
+    [ $t -ge $LAUNCHER_DELAY ] && [ $(( (t - LAUNCHER_DELAY) % 300 )) -lt 3 ] && python3 -I /etc/gta-boost/pageout.py
   elif [ $on = 1 ]; then
     armada-power gpu-auto >/dev/null 2>&1
     setgov schedutil
