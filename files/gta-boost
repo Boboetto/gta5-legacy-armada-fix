@@ -118,6 +118,9 @@ echo "max 100000" > "$LCG/cpu.max" 2>/dev/null
 pre_tame_launcher() {
   for p in $(pgrep -f 'Launcher\.exe|SocialClubHelper|RockstarService|PlayGTAV'); do
     taskset -a -p -c 0-6 "$p" >/dev/null 2>&1; renice -n 10 -p $(ls /proc/$p/task 2>/dev/null) >/dev/null 2>&1
+    # v3.3: into the memory fence right away (new allocations above LAUNCHER_MEM go to zram);
+    # 2026-12-11 the launcher page grew to >1 GB during GTA's loading and the RP6 froze.
+    echo "$p" > "$LCG/cgroup.procs" 2>/dev/null
   done
 }
 tame_launcher() {
@@ -142,7 +145,7 @@ tame_helpers() {
     esac
   done
 }
-on=0; gta_start=0; last15=0; last30=0; last300=0
+on=0; gta_start=0; last15=0; last30=0; last300=0; early=0
 while true; do
   if pgrep -x GTA5.exe >/dev/null; then
     if [ $on = 0 ] || armada-power status 2>/dev/null | grep -q '^gpu_level=manual' \
@@ -153,7 +156,7 @@ while true; do
       echo $((GPU_MAX_MHZ * 1000000)) > $GPUF 2>/dev/null
       echo $big_now > $BIGF 2>/dev/null; echo $prime_now > $PRIMEF 2>/dev/null
       setgov $GOVERNOR
-      [ $on = 0 ] && { gta_start=$(date +%s); last15=0; last30=0; last300=$gta_start; }
+      [ $on = 0 ] && { gta_start=$(date +%s); last15=0; last30=0; last300=$gta_start; early=0; }
       on=1
     fi
     prime_curve; big_curve
@@ -164,8 +167,12 @@ while true; do
       [ $el -lt $LAUNCHER_DELAY ] && pre_tame_launcher; }
     [ $((now - last30)) -ge 30 ] && { boost_stream; last30=$now
       [ $el -ge $LAUNCHER_DELAY ] && tame_launcher; }
-    # every 5 min after LAUNCHER_DELAY: idle launcher/Social Club pages -> zram (~1.5-2 GB of RAM back to GTA)
-    [ $el -ge $LAUNCHER_DELAY ] && [ $((now - last300)) -ge 300 ] && { python3 -I /etc/gta-boost/pageout.py; last300=$now; }
+    # v3.3: early pageouts at 30/60/120 s (GTA's loading is the memory peak), then every 5 min:
+    # idle launcher/Social Club pages -> zram (~1.5-2 GB of RAM back to GTA)
+    for e in 30 60 120; do
+      [ $early -lt $e ] && [ $el -ge $e ] && { python3 -I /etc/gta-boost/pageout.py; early=$e; last300=$now; }
+    done
+    [ $el -ge 120 ] && [ $((now - last300)) -ge 300 ] && { python3 -I /etc/gta-boost/pageout.py; last300=$now; }
   elif [ $on = 1 ]; then
     armada-power gpu-auto >/dev/null 2>&1
     setgov schedutil
