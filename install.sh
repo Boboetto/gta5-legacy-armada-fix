@@ -11,11 +11,13 @@
 #   curve, main thread alone on the prime core, launcher memory fence, audio priority; 64K mTHP
 # - GTA graphics preset: 720p, High textures, GPU-side effects up, CPU-heavy ones down (backup kept)
 # - Optional (--swap): 12 GB disk swapfile + 6 GB zram (at most 2 GB of real RAM)
+# - Optional (--logger): session logger user service, reports with ~/gta-test/analyze-log.py
 set -euo pipefail
 
 APPID=271590
 DO_SWAP=0
-[ "${1:-}" = "--swap" ] && DO_SWAP=1
+DO_LOGGER=0
+for a in "$@"; do case "$a" in --swap) DO_SWAP=1;; --logger) DO_LOGGER=1;; esac; done
 
 STEAM="$HOME/.local/share/Steam"
 SRC="$(cd "$(dirname "$0")" && pwd)/files"
@@ -218,9 +220,10 @@ else
   echo "    (GTA's Proton prefix not created yet: launch the game once, then re-run for the service timeout)"
 fi
 
-# 3d. Graphics preset (files/settings.xml): 1280x720, High textures (fit since gta-boost pushes the
-# idle launcher to zram), MSAA 2x + FXAA, SSAO/soft shadows/water/shaders/post FX high, 16x AF,
-# low grass/reflections/particles/population (CPU-heavy under emulation).
+# 3d. Graphics preset (files/settings.xml): 1280x720, Normal textures (High filled RAM and pushed
+# GTA itself into swap), MSAA 2x + FXAA, reflection MSAA 2x, SSAO/soft shadows/water/shaders/post
+# FX high, DoF, light motion blur, 16x AF, low grass/reflections/particles, population variety 0.3
+# (fewer models to stream = fewer cars popping in; CPU-heavy under emulation).
 # Only the graphics block and resolution are changed; the rest of your settings.xml stays.
 SETX="${PFX:-}/drive_c/users/steamuser/Documents/Rockstar Games/GTA V/settings.xml"
 if [ -n "${PFX:-}" ] && [ -d "$PFX/drive_c/users/steamuser" ]; then
@@ -251,6 +254,32 @@ sudo install -Dm755 "$SRC/cpu7.py" /etc/gta-boost/cpu7.py
 sudo install -Dm644 "$SRC/gta-boost.service" /etc/systemd/system/gta-boost.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now gta-boost.service
+# Optional (--logger): per-session log (temps, clocks vs caps, per-thread CPU and wait, GPU, memory,
+# background processes, crashes) in ~/gta-test/logs, as a user service that also runs in Game Mode.
+if [ $DO_LOGGER = 1 ]; then
+  say "Installing the session logger (user service)…"
+  install -Dm755 "$SRC/tools/gta-logger.py" "$HOME/gta-test/gta-logger.py"
+  install -Dm755 "$SRC/tools/analyze-log.py" "$HOME/gta-test/analyze-log.py"
+  mkdir -p "$HOME/.config/systemd/user"
+  cat > "$HOME/.config/systemd/user/gta-logger.service" <<UNIT
+[Unit]
+Description=GTA V session logger (temps, freqs, per-thread CPU/wait, background processes)
+
+[Service]
+ExecStart=/usr/bin/python3 -I $HOME/gta-test/gta-logger.py
+Nice=19
+CPUAffinity=0-2
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+UNIT
+  systemctl --user daemon-reload
+  systemctl --user enable --now gta-logger.service
+  sudo loginctl enable-linger "$USER"   # keeps it running in Game Mode
+  say "Logger on. Report: python3 -I ~/gta-test/analyze-log.py"
+fi
 # Fedora's zram default (swappiness 180) swaps GTA's own pages too eagerly; 80 keeps them in RAM
 echo 'vm.swappiness = 80' | sudo tee /etc/sysctl.d/90-gta5-swappiness.conf >/dev/null
 sudo sysctl -q -w vm.swappiness=80

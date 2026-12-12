@@ -107,6 +107,21 @@ boost_stream() {
 # Memory "fence" for the Rockstar Launcher: above LAUNCHER_MEM the kernel swaps (zram) the
 # launcher's own pages first, keeping real RAM for GTA.
 LAUNCHER_MEM=1G
+# v4.0: GTA's own RAM is protected. GTA5.exe (+ wineserver) live in their own cgroup with
+# memory.low: under memory pressure the kernel swaps everything else first (launcher, Steam,
+# desktop, services) and GTA last. Measured 2026-12-12: without it 1.5-1.8 GB of GTA itself
+# sat in swap (stutter, ~450 swap-ins/s). memory.low is a priority, never a hard limit: no OOM risk.
+GCG=/sys/fs/cgroup/gta-game
+GAME_LOW=8G   # GTA usage incl. its GPU buffers (~5 GB unevictable) + ~3 GB own data
+mkdir -p "$GCG" 2>/dev/null && echo "$GAME_LOW" > "$GCG/memory.low" 2>/dev/null
+protect_game() {
+  local g w; g=$(gta_pid); [ -n "$g" ] || return
+  grep -qx "$g" "$GCG/cgroup.procs" 2>/dev/null || echo "$g" > "$GCG/cgroup.procs" 2>/dev/null
+  for w in $(pgrep -x wineserver); do
+    tr '\0' '\n' < /proc/$w/environ 2>/dev/null | grep -q '^WINEPREFIX=.*compatdata/271590' &&
+      echo "$w" > "$GCG/cgroup.procs" 2>/dev/null
+  done
+}
 LCG=/sys/fs/cgroup/gta-launcher
 mkdir -p "$LCG" 2>/dev/null && echo "$LAUNCHER_MEM" > "$LCG/memory.high" 2>/dev/null
 # v3.2: CPU ceiling for the whole launcher group once it is tamed. Its Chromium (Social Club
@@ -163,7 +178,7 @@ while true; do
     # wall-clock timers: the loop takes more than 3 s with GTA's ~150 threads, so counting
     # iterations made "5 minutes" last ~10 (the launcher was never tamed in short sessions)
     now=$(date +%s); el=$((now - gta_start))
-    [ $((now - last15)) -ge 15 ] && { boost_audio; pin_main; tame_helpers; last15=$now
+    [ $((now - last15)) -ge 15 ] && { boost_audio; pin_main; tame_helpers; protect_game; last15=$now
       python3 -I /etc/gta-boost/cpu7.py free   # v3.4: cpu7 only for GTA's main thread
       [ $el -lt $LAUNCHER_DELAY ] && pre_tame_launcher; }
     [ $((now - last30)) -ge 30 ] && { boost_stream; last30=$now

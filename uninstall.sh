@@ -27,6 +27,11 @@ done
 [ -f /etc/armada/power-profiles.conf.gta5fix.bak ] && sudo mv -fv /etc/armada/power-profiles.conf.gta5fix.bak /etc/armada/power-profiles.conf && armada-power reload >/dev/null 2>&1
 
 sudo systemctl disable --now gta-boost.service 2>/dev/null
+if [ -f "$HOME/.config/systemd/user/gta-logger.service" ]; then
+  systemctl --user disable --now gta-logger.service 2>/dev/null
+  rm -fv "$HOME/.config/systemd/user/gta-logger.service"   # logs in ~/gta-test/logs are kept
+fi
+sudo rmdir /sys/fs/cgroup/gta-game /sys/fs/cgroup/gta-launcher 2>/dev/null
 sudo rm -fv /etc/systemd/system/gta-boost.service /etc/gta-boost/gta-boost /etc/gta-boost/pageout.py /etc/gta-boost/cpu7.py
 sudo systemctl daemon-reload
 sudo rm -fv /etc/sysctl.d/90-gta5-swappiness.conf /etc/sysctl.d/91-gta5-minfree.conf && sudo sysctl -q --system
