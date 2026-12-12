@@ -181,7 +181,20 @@ while true; do
     python3 -I /etc/gta-boost/cpu7.py restore
     prime_now=$PRIME_MAX_KHZ; big_now=$BIG_MAX_KHZ; tprev=()
     echo "max 100000" > "$LCG/cpu.max" 2>/dev/null
-    sleep 20; pgrep -x GTA5.exe >/dev/null || clean_shm
+    sleep 20
+    if ! pgrep -f '^[A-Za-z]:.*GTA5\.exe' >/dev/null; then
+      clean_shm
+      # v3.5: after a crash (launcher or GTA) in Game Mode the Rockstar Launcher/Social Club and
+      # PlayGTAV stayed alive (2026-12-12: 17 processes, ~2 GB RAM + 6 GB swap for 1.5 h) and the
+      # next launch stacked on top of them. GTA has been gone 20 s: end them; Proton then exits.
+      for p in $(pgrep -f '^(C:\\Program Files\\Rockstar Games\\|D:\\steamapps\\common\\Grand Theft Auto V\\PlayGTAV)'); do
+        kill -TERM "$p" 2>/dev/null
+      done
+      sleep 5
+      for p in $(pgrep -f '^(C:\\Program Files\\Rockstar Games\\|D:\\steamapps\\common\\Grand Theft Auto V\\PlayGTAV)'); do
+        kill -KILL "$p" 2>/dev/null
+      done
+    fi
     on=0
   fi
   sleep 3
