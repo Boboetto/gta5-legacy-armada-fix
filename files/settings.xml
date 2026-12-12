@@ -10,14 +10,14 @@
     <VehicleLodBias value="0.000000" />
     <ShadowQuality value="1" />
     <ReflectionQuality value="0" />
-    <ReflectionMSAA value="0" />
+    <ReflectionMSAA value="2" />
     <SSAO value="2" />
     <AnisotropicFiltering value="16" />
     <MSAA value="2" />
     <MSAAFragments value="0" />
     <MSAAQuality value="0" />
     <SamplingMode value="0" />
-    <TextureQuality value="1" />
+    <TextureQuality value="0" />
     <ParticleQuality value="0" />
     <WaterQuality value="2" />
     <GrassQuality value="0" />
@@ -38,13 +38,13 @@
     <Shader_SSA value="true" />
     <DX_Version value="2" />
     <CityDensity value="0.300000" />
-    <PedVarietyMultiplier value="0.500000" />
-    <VehicleVarietyMultiplier value="0.500000" />
+    <PedVarietyMultiplier value="0.300000" />
+    <VehicleVarietyMultiplier value="0.300000" />
     <PostFX value="3" />
-    <DoF value="false" />
+    <DoF value="true" />
     <HdStreamingInFlight value="false" />
     <MaxLodScale value="0.000000" />
-    <MotionBlurStrength value="0.000000" />
+    <MotionBlurStrength value="0.200000" />
   </graphics>
   <system>
     <numBytesPerReplayBlock value="9000000" />
