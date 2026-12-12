@@ -128,7 +128,7 @@ protect_game() {
 # would leave their memory charged to the old cgroup) and on every ancestor, so with
 # memory_recursiveprot the protection reaches them. Under pressure: launcher, Steam and idle
 # services go to swap first, then GTA and these last. Removed again when GTA exits.
-ESSENTIAL="gamescope-wl:384 kwin_wayland:384 pipewire:96 pipewire-pulse:48 wireplumber:64 inputplumber:64"
+ESSENTIAL="gamescope-wl:768 kwin_wayland:384 pipewire:96 pipewire-pulse:48 wireplumber:64 inputplumber:64"
 declare -A ess_low
 protect_essentials() {
   local e n mb p cg path acc; declare -A want
@@ -148,6 +148,22 @@ unprotect_essentials() {
   local path
   for path in "${!ess_low[@]}"; do echo 0 > "/sys/fs/cgroup$path/memory.low" 2>/dev/null; done
   ess_low=()
+}
+# v4.2: a bigger free-memory reserve while GTA runs. 2026-12-12 free RAM sat at 160-180 MB, just
+# above the 128 MB minimum; allocations that can't wait for reclaim then failed: Armada's LAVD
+# scheduler was ejected at GTA start ("sdt_alloc: failed to allocate data from pool"). kswapd now
+# starts earlier and keeps ~256 MB truly free. Old values restored when GTA exits.
+GTA_MINFREE=262144; GTA_WSF=200
+minfree_old=""; wsf_old=""
+reserve_on() {
+  [ -n "$minfree_old" ] && return
+  minfree_old=$(cat /proc/sys/vm/min_free_kbytes); wsf_old=$(cat /proc/sys/vm/watermark_scale_factor)
+  echo $GTA_MINFREE > /proc/sys/vm/min_free_kbytes; echo $GTA_WSF > /proc/sys/vm/watermark_scale_factor
+}
+reserve_off() {
+  [ -n "$minfree_old" ] || return
+  echo "$minfree_old" > /proc/sys/vm/min_free_kbytes; echo "$wsf_old" > /proc/sys/vm/watermark_scale_factor
+  minfree_old=""; wsf_old=""
 }
 LCG=/sys/fs/cgroup/gta-launcher
 mkdir -p "$LCG" 2>/dev/null && echo "$LAUNCHER_MEM" > "$LCG/memory.high" 2>/dev/null
@@ -198,7 +214,7 @@ while true; do
       echo $((GPU_MAX_MHZ * 1000000)) > $GPUF 2>/dev/null
       echo $big_now > $BIGF 2>/dev/null; echo $prime_now > $PRIMEF 2>/dev/null
       setgov $GOVERNOR
-      [ $on = 0 ] && { gta_start=$(date +%s); last15=0; last30=0; last300=$gta_start; early=0; }
+      [ $on = 0 ] && { reserve_on; gta_start=$(date +%s); last15=0; last30=0; last300=$gta_start; early=0; }
       on=1
     fi
     prime_curve; big_curve
@@ -222,6 +238,7 @@ while true; do
     armada-power reload >/dev/null 2>&1   # restores profile caps (CPU, GPU max)
     python3 -I /etc/gta-boost/cpu7.py restore
     unprotect_essentials
+    reserve_off
     prime_now=$PRIME_MAX_KHZ; big_now=$BIG_MAX_KHZ; tprev=()
     echo "max 100000" > "$LCG/cpu.max" 2>/dev/null
     sleep 20

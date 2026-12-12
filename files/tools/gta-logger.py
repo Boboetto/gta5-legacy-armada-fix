@@ -200,7 +200,7 @@ def session(gpid):
     n = 0
     while os.path.exists(f'/proc/{gpid}'):
         t0 = time.time()
-        cur = {'t': t0, 'cs': cpustat(), 'tasks': all_tasks(), 'gt': gpu_trans(), 'gb': gpu_busy_ns(gpid),
+        cur = {'t': t0, 'cs': cpustat(), 'tasks': all_tasks(), 'gt': gpu_trans(), 'gb': 0,  # GPU fdinfo reads removed 2026-12-12 (they go through the GPU driver; suspect in GPU faults)
                'vm': vmstat(), 'cg': cg_launcher(), 'io': io_bytes(gpid)}
         if prev:
             dt = cur['t'] - prev['t']
