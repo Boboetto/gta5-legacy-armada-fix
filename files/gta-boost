@@ -122,6 +122,33 @@ protect_game() {
       echo "$w" > "$GCG/cgroup.procs" 2>/dev/null
   done
 }
+# v4.1: the pieces GTA can't play without keep their RAM too: the compositor (gamescope in Game
+# Mode, kwin + its Xwayland on the desktop), audio (pipewire, pipewire-pulse, wireplumber) and the
+# controller service (inputplumber). memory.low on the cgroups they already live in (moving them
+# would leave their memory charged to the old cgroup) and on every ancestor, so with
+# memory_recursiveprot the protection reaches them. Under pressure: launcher, Steam and idle
+# services go to swap first, then GTA and these last. Removed again when GTA exits.
+ESSENTIAL="gamescope-wl:384 kwin_wayland:384 pipewire:96 pipewire-pulse:48 wireplumber:64 inputplumber:64"
+declare -A ess_low
+protect_essentials() {
+  local e n mb p cg path acc; declare -A want
+  for e in $ESSENTIAL; do n=${e%%:*}; mb=${e##*:}
+    p=$(pgrep -x "$n" | head -1); [ -n "$p" ] || continue
+    cg=$(cut -d: -f3 /proc/$p/cgroup 2>/dev/null); [ -n "$cg" ] && [ "$cg" != / ] || continue
+    path=$cg
+    while [ -n "$path" ] && [ "$path" != / ]; do      # leaf and every ancestor get the sum
+      want[$path]=$(( ${want[$path]:-0} + mb )); path=${path%/*}
+    done
+  done
+  for path in "${!want[@]}"; do
+    echo "$(( want[$path] ))M" > "/sys/fs/cgroup$path/memory.low" 2>/dev/null && ess_low[$path]=1
+  done
+}
+unprotect_essentials() {
+  local path
+  for path in "${!ess_low[@]}"; do echo 0 > "/sys/fs/cgroup$path/memory.low" 2>/dev/null; done
+  ess_low=()
+}
 LCG=/sys/fs/cgroup/gta-launcher
 mkdir -p "$LCG" 2>/dev/null && echo "$LAUNCHER_MEM" > "$LCG/memory.high" 2>/dev/null
 # v3.2: CPU ceiling for the whole launcher group once it is tamed. Its Chromium (Social Club
@@ -181,7 +208,7 @@ while true; do
     [ $((now - last15)) -ge 15 ] && { boost_audio; pin_main; tame_helpers; protect_game; last15=$now
       python3 -I /etc/gta-boost/cpu7.py free   # v3.4: cpu7 only for GTA's main thread
       [ $el -lt $LAUNCHER_DELAY ] && pre_tame_launcher; }
-    [ $((now - last30)) -ge 30 ] && { boost_stream; last30=$now
+    [ $((now - last30)) -ge 30 ] && { boost_stream; protect_essentials; last30=$now
       [ $el -ge $LAUNCHER_DELAY ] && tame_launcher; }
     # v3.3: early pageouts at 30/60/120 s (GTA's loading is the memory peak), then every 5 min:
     # idle launcher/Social Club pages -> zram (~1.5-2 GB of RAM back to GTA)
@@ -194,6 +221,7 @@ while true; do
     setgov schedutil
     armada-power reload >/dev/null 2>&1   # restores profile caps (CPU, GPU max)
     python3 -I /etc/gta-boost/cpu7.py restore
+    unprotect_essentials
     prime_now=$PRIME_MAX_KHZ; big_now=$BIG_MAX_KHZ; tprev=()
     echo "max 100000" > "$LCG/cpu.max" 2>/dev/null
     sleep 20
