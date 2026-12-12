@@ -4,14 +4,14 @@
   <version value="27" />
   <configSource>SMC_UNKNOWN</configSource>
   <graphics>
-    <Tessellation value="2" />
+    <Tessellation value="1" />
     <LodScale value="0.000000" />
     <PedLodBias value="0.000000" />
     <VehicleLodBias value="0.000000" />
     <ShadowQuality value="1" />
     <ReflectionQuality value="0" />
     <ReflectionMSAA value="2" />
-    <SSAO value="2" />
+    <SSAO value="1" />
     <AnisotropicFiltering value="16" />
     <MSAA value="2" />
     <MSAAFragments value="0" />
@@ -19,10 +19,10 @@
     <SamplingMode value="0" />
     <TextureQuality value="0" />
     <ParticleQuality value="0" />
-    <WaterQuality value="2" />
+    <WaterQuality value="1" />
     <GrassQuality value="0" />
-    <ShaderQuality value="2" />
-    <Shadow_SoftShadows value="2" />
+    <ShaderQuality value="1" />
+    <Shadow_SoftShadows value="1" />
     <UltraShadows_Enabled value="false" />
     <Shadow_ParticleShadows value="false" />
     <Shadow_Distance value="1.000000" />
@@ -40,7 +40,7 @@
     <CityDensity value="0.300000" />
     <PedVarietyMultiplier value="0.300000" />
     <VehicleVarietyMultiplier value="0.300000" />
-    <PostFX value="3" />
+    <PostFX value="2" />
     <DoF value="true" />
     <HdStreamingInFlight value="false" />
     <MaxLodScale value="0.000000" />

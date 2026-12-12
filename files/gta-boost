@@ -203,6 +203,9 @@ tame_helpers() {
     esac
   done
 }
+# v4.3: at boot (GTA not running) delete GTA's Turnip shader cache if a sudden power-off left it
+# corrupt (truncated data + intact index = random "vkCreateDevice" crashes at GTA start).
+pgrep -f '^[A-Za-z]:.*GTA5\.exe' >/dev/null || python3 -I /etc/gta-boost/cachecheck.py
 on=0; gta_start=0; last15=0; last30=0; last300=0; early=0
 while true; do
   if pgrep -x GTA5.exe >/dev/null; then

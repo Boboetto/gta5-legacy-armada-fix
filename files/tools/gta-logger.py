@@ -245,6 +245,15 @@ def session(gpid):
             rec['gta'] = {'cpu': round(gtot), 'wait': round(gwait), 'rss': rss, 'swap': swp,
                           'read_mb': round((rd_b - prev['io'][0]) / 1048576 / dt, 1),
                           'threads': gthreads[:30]}
+            if n % 10 == 0:  # gamescope settings (Game Mode only: Steam's Xwayland is :0)
+                try:
+                    out = subprocess.run(['xprop', '-display', ':0', '-root'], capture_output=True,
+                                         text=True, timeout=2).stdout
+                    rec['gs'] = {l.split('(')[0].strip(): l.split('=', 1)[1].strip()[:60]
+                                 for l in out.splitlines()
+                                 if l.startswith('GAMESCOPE') and '=' in l and 'CURSOR' not in l}
+                except Exception:
+                    pass
             if n % 15 == 0:  # affinity of the top GTA threads every 30 s
                 rec['gta']['aff'] = {x[0]: affinity(f'/proc/{gpid}/task/{x[0]}') for x in gthreads[:8]}
             top = sorted(procs.items(), key=lambda x: -(x[1][0] + x[1][1]))[:20]
