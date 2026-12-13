@@ -19,10 +19,14 @@ PRIME_MAX_KHZ=2476800
 # (max of all thermal zones). 1 C hysteresis going back up. Never above PRIME_MAX_KHZ.
 # v3.2: one more step above 69.5 C (a 72 C peak was measured with GTA + launcher at 30 fps)
 PRIME_CURVE="63000:2476800 65500:2342400 67000:2227200 69500:2092800 999999:1977600"
+# v5.5: with the 24 fps cap the game needs less, and the user accepts 65-73 C (hard ceiling 75 C):
+# the steps start higher, so in steady state (and while charging, ~+5 C) the clocks stay up.
+PRIME_CURVE="67000:2476800 69500:2342400 71500:2227200 73500:2092800 999999:1977600"
 prime_now=$PRIME_MAX_KHZ
 # Big-core curve (v3.1): with the launcher off the big cores GTA uses ~3 cores and the SoC
 # reached 70-71 C at 30 fps; the big cores now step down too, same 1 C hysteresis.
 BIG_CURVE="65000:1651200 67000:1536000 68500:1401600 69500:1286400 999999:1171200"
+BIG_CURVE="68500:1651200 70500:1536000 72000:1401600 73500:1286400 999999:1171200"   # v5.5
 big_now=$BIG_MAX_KHZ
 socmax() { cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | sort -n | tail -1; }
 # v4.5: "down fast, up slow". The hotspot sensors jump 10+ C in one reading, so the curves follow
@@ -30,9 +34,14 @@ socmax() { cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | sort -n | tai
 # Measured 2026-12-12 (benchmark): with instant readings the prime core went back to 2.48 GHz in a
 # cool moment and the next spike reached 70.7-71.5 C before the curve reacted.
 HOLD_S=20; UP_S=10
+# v5.4 (tune.conf CTL_AVG=1): control on the mean of the CPU sensors instead of the hottest single
+# hotspot (those jump 10 C in 0.1 s and kept the curves on their low steps for 20 s at a time)
+CPUZ=$(for z in /sys/class/thermal/thermal_zone*; do case "$(cat $z/type)" in cpu*|cpuss*) echo $z/temp;; esac; done)
+cpuavg() { cat $CPUZ 2>/dev/null | awk '{s+=$1; n++} END {print (n ? int(s/n) : 0)}'; }
+CTL_AVG=0
 thold=0; thold_t=0; prime_up_t=0; big_up_t=0
 ctl_update() {
-  local T now; T=$(socmax); now=$(date +%s)
+  local T now; if [ "$CTL_AVG" = 1 ]; then T=$(cpuavg); else T=$(socmax); fi; now=$(date +%s)
   if [ "$T" -ge "$thold" ] || [ $((now - thold_t)) -ge $HOLD_S ]; then thold=$T; thold_t=$now; fi
 }
 # curve_pick CURVE CURRENT FLOOR -> wanted frequency for ctl_temp (1 C hysteresis going up)
@@ -140,7 +149,9 @@ LAUNCHER_MEM=1G
 # desktop, services) and GTA last. Measured 2026-12-12: without it 1.5-1.8 GB of GTA itself
 # sat in swap (stutter, ~450 swap-ins/s). memory.low is a priority, never a hard limit: no OOM risk.
 GCG=/sys/fs/cgroup/gta-game
-GAME_LOW=8G   # GTA usage incl. its GPU buffers (~5 GB unevictable) + ~3 GB own data
+GAME_LOW=9G   # GTA usage incl. its GPU buffers (~4.5-5 GB) + own data
+# v5.3: 9G (was 8G). 2026-12-13 memory map: GTA peaks at ~8.2 GB (6.4 in RAM + 1.8 swapped) and its
+# swap started right when it passed 8 GB. Benchmark: frames over 100 ms 69 -> 44.
 mkdir -p "$GCG" 2>/dev/null && echo "$GAME_LOW" > "$GCG/memory.low" 2>/dev/null
 protect_game() {
   local g w; g=$(gta_pid); [ -n "$g" ] || return
@@ -181,17 +192,34 @@ unprotect_essentials() {
 # above the 128 MB minimum; allocations that can't wait for reclaim then failed: Armada's LAVD
 # scheduler was ejected at GTA start ("sdt_alloc: failed to allocate data from pool"). kswapd now
 # starts earlier and keeps ~256 MB truly free. Old values restored when GTA exits.
-GTA_MINFREE=262144; GTA_WSF=200
-minfree_old=""; wsf_old=""
+GTA_MINFREE=262144; GTA_WSF=200; GTA_SWAPPINESS=""
+DEF_MINFREE=$GTA_MINFREE; DEF_WSF=$GTA_WSF; DEF_LOW=$GAME_LOW
+minfree_old=""; wsf_old=""; swp_old=""
 reserve_on() {
   [ -n "$minfree_old" ] && return
   minfree_old=$(cat /proc/sys/vm/min_free_kbytes); wsf_old=$(cat /proc/sys/vm/watermark_scale_factor)
   echo $GTA_MINFREE > /proc/sys/vm/min_free_kbytes; echo $GTA_WSF > /proc/sys/vm/watermark_scale_factor
+  [ -n "$GTA_SWAPPINESS" ] && { swp_old=$(cat /proc/sys/vm/swappiness); echo $GTA_SWAPPINESS > /proc/sys/vm/swappiness; }
 }
+# v5.3: GTA's GPU buffers are not swapped while it runs (msm "enable_eviction", default Y). All four
+# silent whole-device freezes (2026-12-12/13) happened during heavy swapping while GTA used the GPU,
+# even once with ~700 MB of RAM still available; the driver could swap out GEM buffers under that
+# pressure. Benchmark with eviction off: 26.2 fps (24.9), 1% low 4.5 (2.8). Restored when GTA exits.
+EVICT=/sys/module/msm/parameters/enable_eviction; evict_old=""
+EVICT_OFF=1
+evict_off() { [ "$EVICT_OFF" = 1 ] || return; [ -n "$evict_old" ] && return; evict_old=$(cat $EVICT 2>/dev/null) && echo N > $EVICT 2>/dev/null; }
+# v5.5: slower charging while GTA runs (charging alone added 5-6 C to the SoC on 2026-12-13 and the
+# curves then lowered the clocks). 3 A still charges: more power goes in than GTA uses (~13 W vs 6-7 W).
+# Only the charge current changes (no voltage); the previous value comes back when GTA exits.
+CHG=/sys/class/power_supply/battery/constant_charge_current; CHG_GTA=3000000; chg_old=""
+chg_slow() { [ -n "$chg_old" ] && return; chg_old=$(cat $CHG 2>/dev/null) && echo $CHG_GTA > $CHG 2>/dev/null; }
+chg_restore() { [ -n "$chg_old" ] && echo "$chg_old" > $CHG 2>/dev/null; chg_old=""; }
+evict_restore() { [ -n "$evict_old" ] && echo "$evict_old" > $EVICT 2>/dev/null; evict_old=""; }
 reserve_off() {
   [ -n "$minfree_old" ] || return
   echo "$minfree_old" > /proc/sys/vm/min_free_kbytes; echo "$wsf_old" > /proc/sys/vm/watermark_scale_factor
-  minfree_old=""; wsf_old=""
+  [ -n "$swp_old" ] && echo "$swp_old" > /proc/sys/vm/swappiness
+  minfree_old=""; wsf_old=""; swp_old=""
 }
 LCG=/sys/fs/cgroup/gta-launcher
 mkdir -p "$LCG" 2>/dev/null && echo "$LAUNCHER_MEM" > "$LCG/memory.high" 2>/dev/null
@@ -249,18 +277,24 @@ apply_tune() {
   LOAD_GRACE=0; NO_AUDIO=0; NO_PIN=0; NO_HELPERS=0; NO_PROTECT=0; NO_CPU7=0; NO_PRETAME=0
   PAGEOUT_START=$DEF_PAGEOUT_START; GPU_MAX_MHZ=$DEF_GPU; BIG_MAX_KHZ=$DEF_BIGMAX; PRIME_MAX_KHZ=$DEF_PRIMEMAX
   BIG_CURVE=$DEF_BIG_CURVE; PRIME_CURVE=$DEF_PRIME_CURVE
+  CTL_AVG=0; HOLD_S=20; PRIME_MIN_KHZ=""; BIG_MIN_KHZ=""; GPU_HOT=73500; GTA_MINFREE=$DEF_MINFREE; GTA_WSF=$DEF_WSF; GTA_SWAPPINESS=""; GAME_LOW=$DEF_LOW; EVICT_OFF=1
   [ -f "$TUNE" ] && eval "$(python3 -I /etc/gta-boost/tune.py "$TUNE")"
   big_now=$BIG_MAX_KHZ; prime_now=$PRIME_MAX_KHZ; gpu_now=$GPU_MAX_MHZ
+  echo "$GAME_LOW" > "$GCG/memory.low" 2>/dev/null
+  # v5.4: frequency floor (tune.conf PRIME_MIN_KHZ / BIG_MIN_KHZ, at most the curves' safe floor):
+  # the main thread no longer starts a frame on a core that ondemand dropped to 0.6-1.5 GHz
+  [ -n "$PRIME_MIN_KHZ" ] && echo $PRIME_MIN_KHZ > ${PRIMEF%max_freq}min_freq 2>/dev/null
+  [ -n "$BIG_MIN_KHZ" ] && echo $BIG_MIN_KHZ > ${BIGF%max_freq}min_freq 2>/dev/null
   # prudent start (loading is a CPU burst): second step of each curve, then climb with UP_S
   prime_now=$(echo $PRIME_CURVE | awk '{split($2,a,":"); print a[2]}'); big_now=$(echo $BIG_CURVE | awk '{split($2,a,":"); print a[2]}')
   prime_up_t=$(date +%s); big_up_t=$prime_up_t; thold=0
-  logger -t gta-boost "session: grace ${LOAD_GRACE}s off[audio=$NO_AUDIO pin=$NO_PIN helpers=$NO_HELPERS protect=$NO_PROTECT cpu7=$NO_CPU7 pretame=$NO_PRETAME] caps: GPU $GPU_MAX_MHZ MHz, big $BIG_MAX_KHZ, prime $PRIME_MAX_KHZ, big curve [$BIG_CURVE], prime curve [$PRIME_CURVE]"
+  logger -t gta-boost "session: grace ${LOAD_GRACE}s off[audio=$NO_AUDIO pin=$NO_PIN helpers=$NO_HELPERS protect=$NO_PROTECT cpu7=$NO_CPU7 pretame=$NO_PRETAME] mem: low $GAME_LOW minfree $GTA_MINFREE wsf $GTA_WSF swappiness ${GTA_SWAPPINESS:-default} evict_off $EVICT_OFF; ctl ${CTL_AVG}avg hold ${HOLD_S}s min p${PRIME_MIN_KHZ:-0} b${BIG_MIN_KHZ:-0}; caps: GPU $GPU_MAX_MHZ MHz (475 from $GPU_HOT), big $BIG_MAX_KHZ, prime $PRIME_MAX_KHZ, big curve [$BIG_CURVE], prime curve [$PRIME_CURVE]"
 }
-gpu_now=$GPU_MAX_MHZ
+gpu_now=$GPU_MAX_MHZ; GPU_HOT=73500   # v5.3: tune.conf TEMP_LIMIT moves it (limit - 0.5 C)
 gpu_curve() {
   local T; T=$thold
-  if [ "$T" -ge 69500 ] && [ $gpu_now -gt 475 ]; then gpu_now=475; echo $((gpu_now * 1000000)) > $GPUF 2>/dev/null
-  elif [ "$T" -lt 68000 ] && [ $gpu_now -lt $GPU_MAX_MHZ ]; then gpu_now=$GPU_MAX_MHZ; echo $((gpu_now * 1000000)) > $GPUF 2>/dev/null
+  if [ "$T" -ge $GPU_HOT ] && [ $gpu_now -gt 475 ]; then gpu_now=475; echo $((gpu_now * 1000000)) > $GPUF 2>/dev/null
+  elif [ "$T" -lt $((GPU_HOT - 1500)) ] && [ $gpu_now -lt $GPU_MAX_MHZ ]; then gpu_now=$GPU_MAX_MHZ; echo $((gpu_now * 1000000)) > $GPUF 2>/dev/null
   fi
 }
 # v5.1: the thermal side (caps, curves, governor, GPU step) starts with the Rockstar Launcher /
@@ -284,8 +318,12 @@ while true; do
       on=1
     fi
     ctl_update; prime_curve; big_curve; gpu_curve
+    # v5.4b: frequency floors re-applied every loop: Armada's governor/profile calls reset
+    # scaling_min_freq (seen 2026-12-13: floor set at session start, prime core back at 595 MHz)
+    for _f in "$PRIMEF:$PRIME_MIN_KHZ" "$BIGF:$BIG_MIN_KHZ"; do _m=${_f#*:}; _p=${_f%%:*}
+      [ -n "$_m" ] && [ "$(cat ${_p%max_freq}min_freq)" != "$_m" ] && echo $_m > ${_p%max_freq}min_freq 2>/dev/null; done
     [ $gta = 1 ] || { sleep 3; continue; }       # launcher phase: thermal side only
-    [ $seen = 0 ] && { seen=1; reserve_on; gta_start=$(date +%s); last15=0; last30=0; last300=$gta_start; early=0
+    [ $seen = 0 ] && { seen=1; reserve_on; evict_off; chg_slow; gta_start=$(date +%s); last15=0; last30=0; last300=$gta_start; early=0
       logger -t gta-boost "GTA5.exe up: per-process tweaks on"; }
     # wall-clock timers: the loop takes more than 3 s with GTA's ~150 threads, so counting
     # iterations made "5 minutes" last ~10 (the launcher was never tamed in short sessions)
@@ -311,10 +349,11 @@ while true; do
   elif [ $on = 1 ]; then
     armada-power gpu-auto >/dev/null 2>&1
     setgov schedutil
+    for f in $PRIMEF $BIGF; do cat ${f%max_freq}cpuinfo_min_freq > ${f%max_freq}min_freq 2>/dev/null; done
     armada-power reload >/dev/null 2>&1   # restores profile caps (CPU, GPU max)
     python3 -I /etc/gta-boost/cpu7.py restore
     unprotect_essentials
-    reserve_off
+    reserve_off; evict_restore; chg_restore
     prime_now=$PRIME_MAX_KHZ; big_now=$BIG_MAX_KHZ; tprev=()
     echo "max 100000" > "$LCG/cpu.max" 2>/dev/null
     exit_up=$(cut -d. -f1 /proc/uptime); CLK=$(getconf CLK_TCK)
