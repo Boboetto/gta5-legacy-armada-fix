@@ -32,7 +32,7 @@ if [ -f "$HOME/.config/systemd/user/gta-logger.service" ]; then
   rm -fv "$HOME/.config/systemd/user/gta-logger.service"   # logs in ~/gta-test/logs are kept
 fi
 sudo rmdir /sys/fs/cgroup/gta-game /sys/fs/cgroup/gta-launcher 2>/dev/null
-sudo rm -fv /etc/systemd/system/gta-boost.service /etc/gta-boost/gta-boost /etc/gta-boost/pageout.py /etc/gta-boost/cpu7.py /etc/gta-boost/cachecheck.py
+sudo rm -fv /etc/systemd/system/gta-boost.service /etc/gta-boost/gta-boost /etc/gta-boost/pageout.py /etc/gta-boost/cpu7.py /etc/gta-boost/cachecheck.py /etc/gta-boost/tune.py
 sudo systemctl daemon-reload
 sudo rm -fv /etc/sysctl.d/90-gta5-swappiness.conf /etc/sysctl.d/91-gta5-minfree.conf && sudo sysctl -q --system
 sudo rmdir /sys/fs/cgroup/gta-launcher 2>/dev/null

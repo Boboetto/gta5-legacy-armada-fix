@@ -12,12 +12,15 @@
 # - GTA graphics preset: 720p, High textures, GPU-side effects up, CPU-heavy ones down (backup kept)
 # - Optional (--swap): 12 GB disk swapfile + 6 GB zram (at most 2 GB of real RAM)
 # - Optional (--logger): session logger user service, reports with ~/gta-test/analyze-log.py
+# - Optional (--fpscap): 30 fps cap through MangoHud (desktop). Off by default: GTA started more
+#   reliably without the MangoHud layer; in Game Mode set 30 fps in the Steam quick menu instead
 set -euo pipefail
 
 APPID=271590
 DO_SWAP=0
 DO_LOGGER=0
-for a in "$@"; do case "$a" in --swap) DO_SWAP=1;; --logger) DO_LOGGER=1;; esac; done
+DO_FPSCAP=0
+for a in "$@"; do case "$a" in --swap) DO_SWAP=1;; --logger) DO_LOGGER=1;; --fpscap) DO_FPSCAP=1;; esac; done
 
 STEAM="$HOME/.local/share/Steam"
 SRC="$(cd "$(dirname "$0")" && pwd)/files"
@@ -89,11 +92,12 @@ fi
 
 # 3. Armada per-game profile + Balanced power profile (root)
 say "Writing Armada game profile and power profile (sudo)…"
-sudo python3 -I - "$APPID" "$FSYNC" "$TURNIP" <<'PY'
+sudo python3 -I - "$APPID" "$FSYNC" "$TURNIP" "$DO_FPSCAP" <<'PY'
 import glob, json, os, sys
 appid = sys.argv[1]
 fsync = sys.argv[2] == "1"
 turnip = sys.argv[3] == "1"
+fpscap = sys.argv[4] == "1"
 path = "/etc/armada/game-tweaks.json"
 data = {}
 if os.path.exists(path):
@@ -134,10 +138,13 @@ data["games"][appid] = {
         "PROTON_USE_XALIA": "0",
     },
 }
-# A steady 30 fps cap: with the launcher off the big cores GTA can run above 30 in places and the
-# SoC passes 70 C. The ARM64X DXVK ignores DXVK_FRAME_RATE, so the cap comes from MangoHud's
-# limiter (no overlay shown). Works in Desktop and Game Mode.
-if glob.glob("/usr/share/vulkan/implicit_layer.d/MangoHud*.json"):
+# 30 fps cap (only with --fpscap): the ARM64X DXVK ignores DXVK_FRAME_RATE, so the cap comes from
+# MangoHud's limiter (no overlay shown). v5.1: off by default. 2026-12-13 test series without the
+# MangoHud layer: 9 of 10 launches loaded, no load hang; with it, start-up hangs were more frequent.
+# Game Mode: set the 30 fps limit in the Steam quick menu (QAM) instead.
+if not fpscap:
+    old_env.pop("MANGOHUD", None); old_env.pop("MANGOHUD_CONFIG", None)
+elif glob.glob("/usr/share/vulkan/implicit_layer.d/MangoHud*.json"):
     data["games"][appid]["env"]["MANGOHUD"] = "1"
     data["games"][appid]["env"]["MANGOHUD_CONFIG"] = "fps_limit=30,fps_limit_method=late,no_display"
 old_env.pop("DISABLE_GAMESCOPE_WSI", None)  # v2.2 and older; no longer needed (black screen on exit)
@@ -252,6 +259,7 @@ sudo install -Dm755 "$SRC/gta-boost" /etc/gta-boost/gta-boost
 sudo install -Dm755 "$SRC/pageout.py" /etc/gta-boost/pageout.py
 sudo install -Dm755 "$SRC/cpu7.py" /etc/gta-boost/cpu7.py
 sudo install -Dm755 "$SRC/cachecheck.py" /etc/gta-boost/cachecheck.py
+sudo install -Dm755 "$SRC/tune.py" /etc/gta-boost/tune.py
 sudo install -Dm644 "$SRC/gta-boost.service" /etc/systemd/system/gta-boost.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now gta-boost.service

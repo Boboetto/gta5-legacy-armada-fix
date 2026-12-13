@@ -25,21 +25,45 @@ prime_now=$PRIME_MAX_KHZ
 BIG_CURVE="65000:1651200 67000:1536000 68500:1401600 69500:1286400 999999:1171200"
 big_now=$BIG_MAX_KHZ
 socmax() { cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | sort -n | tail -1; }
-prime_curve() {
-  local T e lim f want=1977600; T=$(socmax)
-  for e in $PRIME_CURVE; do lim=${e%%:*}; f=${e##*:}
-    # going up in frequency requires 1 C below the threshold
-    if [ "$f" -gt "$prime_now" ]; then lim=$((lim - 1000)); fi
-    if [ "$T" -lt "$lim" ]; then want=$f; break; fi
+# v4.5: "down fast, up slow". The hotspot sensors jump 10+ C in one reading, so the curves follow
+# the peak of the last HOLD_S seconds (ctl_temp), drop at once, and climb one step per UP_S seconds.
+# Measured 2026-12-12 (benchmark): with instant readings the prime core went back to 2.48 GHz in a
+# cool moment and the next spike reached 70.7-71.5 C before the curve reacted.
+HOLD_S=20; UP_S=10
+thold=0; thold_t=0; prime_up_t=0; big_up_t=0
+ctl_update() {
+  local T now; T=$(socmax); now=$(date +%s)
+  if [ "$T" -ge "$thold" ] || [ $((now - thold_t)) -ge $HOLD_S ]; then thold=$T; thold_t=$now; fi
+}
+# curve_pick CURVE CURRENT FLOOR -> wanted frequency for ctl_temp (1 C hysteresis going up)
+curve_pick() {
+  local e lim f want=$3
+  for e in $1; do lim=${e%%:*}; f=${e##*:}
+    [ "$f" -gt "$2" ] && lim=$((lim - 1000))
+    if [ "$thold" -lt "$lim" ]; then want=$f; break; fi
   done
+  echo $want
+}
+# next step above CURRENT in CURVE (frequencies are listed high to low)
+curve_up() {
+  local e f up=$2
+  for e in $1; do f=${e##*:}; [ "$f" -gt "$2" ] && up=$f; done
+  echo $up
+}
+prime_curve() {
+  local want now; want=$(curve_pick "$PRIME_CURVE" $prime_now 1977600); now=$(date +%s)
+  if [ "$want" -gt "$prime_now" ]; then
+    [ $((now - prime_up_t)) -lt $UP_S ] && return
+    want=$(curve_up "$PRIME_CURVE" $prime_now); prime_up_t=$now
+  fi
   [ "$want" != "$prime_now" ] && prime_now=$want && echo $want > $PRIMEF 2>/dev/null
 }
 big_curve() {
-  local T e lim f want=1171200; T=$(socmax)
-  for e in $BIG_CURVE; do lim=${e%%:*}; f=${e##*:}
-    if [ "$f" -gt "$big_now" ]; then lim=$((lim - 1000)); fi
-    if [ "$T" -lt "$lim" ]; then want=$f; break; fi
-  done
+  local want now; want=$(curve_pick "$BIG_CURVE" $big_now 1171200); now=$(date +%s)
+  if [ "$want" -gt "$big_now" ]; then
+    [ $((now - big_up_t)) -lt $UP_S ] && return
+    want=$(curve_up "$BIG_CURVE" $big_now); big_up_t=$now
+  fi
   [ "$want" != "$big_now" ] && big_now=$want && echo $want > $BIGF 2>/dev/null
 }
 # Main-thread isolation: GTA's main thread is serial (~100% of one core) and can't be split,
@@ -68,7 +92,11 @@ BIGF=/sys/devices/system/cpu/cpufreq/policy3/scaling_max_freq
 PRIMEF=/sys/devices/system/cpu/cpufreq/policy7/scaling_max_freq
 LAUNCHER_DELAY=90
 GPUF=/sys/class/devfreq/3d00000.gpu/max_freq
-echo always > /sys/kernel/mm/transparent_hugepage/hugepages-64kB/enabled 2>/dev/null
+# v4.6: 64 KB mTHP back to the kernel default (inherit = madvise only). With "always", memory
+# compaction stalls (hundreds of compact_stall) sat inside GTA's freeze windows, and the two silent
+# whole-system freezes (2026-12-12 13:32, 21:08) both happened during heavy swapping of large
+# folios into zram.
+echo inherit > /sys/kernel/mm/transparent_hugepage/hugepages-64kB/enabled 2>/dev/null
 setgov() { busctl --system set-property org.armada.Power /org/armada/Power org.armada.Power1 CpuScalingGovernor s "$1" 2>/dev/null; }
 clean_shm() {
   local used f
@@ -191,9 +219,12 @@ tame_launcher() {
 # Wine/Proton helper processes that are not the game (device/input host, accessibility, desktop,
 # services, Steam bridge): measured 2026-12-11 eating ~1 big core next to GTA (winedevice ~45%,
 # xalia ~18%). They go to the little cores right away.
+# v5.0: only the CPU-hungry ones. Wine's core services (services, rpcss, svchost, plugplay) and the
+# Steam bridge (steam.exe, parent of the whole game) stay where they are: the Social Club uses them
+# while GTA starts, and pushing them onto busy little cores at low priority raced with it.
 tame_helpers() {
   local p
-  for p in $(pgrep -f '^[A-Za-z]:\\windows\\system32\\(winedevice|explorer|services|plugplay|svchost|rpcss|tabtip|steam)\.exe|xalia'); do
+  for p in $(pgrep -f '^[A-Za-z]:\\windows\\system32\\(winedevice|explorer|tabtip)\.exe|xalia'); do
     taskset -a -p -c 0-2 "$p" >/dev/null 2>&1
     # winedevice hosts winebus = the game controller (v3.2: at nice 10 on busy little cores the
     # DualSense sometimes missed inputs); it gets -5 on all threads, the rest nice 10.
@@ -206,35 +237,77 @@ tame_helpers() {
 # v4.3: at boot (GTA not running) delete GTA's Turnip shader cache if a sudden power-off left it
 # corrupt (truncated data + intact index = random "vkCreateDevice" crashes at GTA start).
 pgrep -f '^[A-Za-z]:.*GTA5\.exe' >/dev/null || python3 -I /etc/gta-boost/cachecheck.py
-on=0; gta_start=0; last15=0; last30=0; last300=0; early=0
+# v4.4: tuning overrides for benchmark sessions (stock-or-lower values only, validated by tune.py;
+# no file = defaults) and a GPU temperature step: at 69.5 C the GPU cap drops to 475 MHz until
+# the SoC is back under 68 C.
+TUNE=/var/home/armada/gta-test/tune.conf
+PAGEOUT_START=120; DEF_PAGEOUT_START=120
+LOAD_GRACE=0; NO_AUDIO=0; NO_PIN=0; NO_HELPERS=0; NO_PROTECT=0; NO_CPU7=0; NO_PRETAME=0
+DEF_GPU=$GPU_MAX_MHZ; DEF_BIGMAX=$BIG_MAX_KHZ; DEF_PRIMEMAX=$PRIME_MAX_KHZ
+DEF_BIG_CURVE=$BIG_CURVE; DEF_PRIME_CURVE=$PRIME_CURVE
+apply_tune() {
+  LOAD_GRACE=0; NO_AUDIO=0; NO_PIN=0; NO_HELPERS=0; NO_PROTECT=0; NO_CPU7=0; NO_PRETAME=0
+  PAGEOUT_START=$DEF_PAGEOUT_START; GPU_MAX_MHZ=$DEF_GPU; BIG_MAX_KHZ=$DEF_BIGMAX; PRIME_MAX_KHZ=$DEF_PRIMEMAX
+  BIG_CURVE=$DEF_BIG_CURVE; PRIME_CURVE=$DEF_PRIME_CURVE
+  [ -f "$TUNE" ] && eval "$(python3 -I /etc/gta-boost/tune.py "$TUNE")"
+  big_now=$BIG_MAX_KHZ; prime_now=$PRIME_MAX_KHZ; gpu_now=$GPU_MAX_MHZ
+  # prudent start (loading is a CPU burst): second step of each curve, then climb with UP_S
+  prime_now=$(echo $PRIME_CURVE | awk '{split($2,a,":"); print a[2]}'); big_now=$(echo $BIG_CURVE | awk '{split($2,a,":"); print a[2]}')
+  prime_up_t=$(date +%s); big_up_t=$prime_up_t; thold=0
+  logger -t gta-boost "session: grace ${LOAD_GRACE}s off[audio=$NO_AUDIO pin=$NO_PIN helpers=$NO_HELPERS protect=$NO_PROTECT cpu7=$NO_CPU7 pretame=$NO_PRETAME] caps: GPU $GPU_MAX_MHZ MHz, big $BIG_MAX_KHZ, prime $PRIME_MAX_KHZ, big curve [$BIG_CURVE], prime curve [$PRIME_CURVE]"
+}
+gpu_now=$GPU_MAX_MHZ
+gpu_curve() {
+  local T; T=$thold
+  if [ "$T" -ge 69500 ] && [ $gpu_now -gt 475 ]; then gpu_now=475; echo $((gpu_now * 1000000)) > $GPUF 2>/dev/null
+  elif [ "$T" -lt 68000 ] && [ $gpu_now -lt $GPU_MAX_MHZ ]; then gpu_now=$GPU_MAX_MHZ; echo $((gpu_now * 1000000)) > $GPUF 2>/dev/null
+  fi
+}
+# v5.1: the thermal side (caps, curves, governor, GPU step) starts with the Rockstar Launcher /
+# PlayGTAV, not only with GTA5.exe. 2026-12-13 00:23 the SoC reached 73 C during repeated launcher
+# start-ups (charging, no curves yet). Per-process interventions still wait for GTA5.exe.
+# Once GTA has been seen, its exit ends the session as before (launcher orphans are cleaned up).
+LAUNCH_RE='Rockstar Games\\Launcher\\Launcher\.exe|PlayGTAV\.exe'
+on=0; seen=0; gta_start=0; last15=0; last30=0; last300=0; early=0
 while true; do
-  if pgrep -x GTA5.exe >/dev/null; then
+  if pgrep -x GTA5.exe >/dev/null; then gta=1; else gta=0; fi
+  if [ $gta = 1 ] || { [ $seen = 0 ] && pgrep -f "$LAUNCH_RE" >/dev/null; }; then
+    [ $on = 0 ] && apply_tune
     if [ $on = 0 ] || armada-power status 2>/dev/null | grep -q '^gpu_level=manual' \
        || [ "$(cat /sys/devices/system/cpu/cpu7/cpufreq/scaling_governor)" != "$GOVERNOR" ] \
-       || [ "$(cat $GPUF)" -gt $((GPU_MAX_MHZ * 1000000)) ] \
+       || [ "$(cat $GPUF)" -gt $((gpu_now * 1000000)) ] \
        || [ "$(cat $BIGF)" -gt $big_now ] || [ "$(cat $PRIMEF)" -gt $prime_now ]; then
       armada-power gpu-auto >/dev/null 2>&1
-      echo $((GPU_MAX_MHZ * 1000000)) > $GPUF 2>/dev/null
+      echo $((gpu_now * 1000000)) > $GPUF 2>/dev/null
       echo $big_now > $BIGF 2>/dev/null; echo $prime_now > $PRIMEF 2>/dev/null
       setgov $GOVERNOR
-      [ $on = 0 ] && { reserve_on; gta_start=$(date +%s); last15=0; last30=0; last300=$gta_start; early=0; }
       on=1
     fi
-    prime_curve; big_curve
+    ctl_update; prime_curve; big_curve; gpu_curve
+    [ $gta = 1 ] || { sleep 3; continue; }       # launcher phase: thermal side only
+    [ $seen = 0 ] && { seen=1; reserve_on; gta_start=$(date +%s); last15=0; last30=0; last300=$gta_start; early=0
+      logger -t gta-boost "GTA5.exe up: per-process tweaks on"; }
     # wall-clock timers: the loop takes more than 3 s with GTA's ~150 threads, so counting
     # iterations made "5 minutes" last ~10 (the launcher was never tamed in short sessions)
     now=$(date +%s); el=$((now - gta_start))
-    [ $((now - last15)) -ge 15 ] && { boost_audio; pin_main; tame_helpers; protect_game; last15=$now
-      python3 -I /etc/gta-boost/cpu7.py free   # v3.4: cpu7 only for GTA's main thread
-      [ $el -lt $LAUNCHER_DELAY ] && pre_tame_launcher; }
+    # v4.9: per-process interventions can be held back while GTA loads (LOAD_GRACE s) and each one
+    # switched off from the tuning file, to find which one races with GTA's Social Club start-up.
+    [ $el -ge $LOAD_GRACE ] && [ $((now - last15)) -ge 15 ] && { last15=$now
+      [ $NO_AUDIO = 0 ] && boost_audio; [ $NO_PIN = 0 ] && pin_main
+      [ $NO_HELPERS = 0 ] && tame_helpers; [ $NO_PROTECT = 0 ] && protect_game
+      [ $NO_CPU7 = 0 ] && python3 -I /etc/gta-boost/cpu7.py free   # v3.4: cpu7 only for GTA's main thread
+      [ $NO_PRETAME = 0 ] && [ $el -lt $LAUNCHER_DELAY ] && pre_tame_launcher; }
     [ $((now - last30)) -ge 30 ] && { boost_stream; protect_essentials; last30=$now
       [ $el -ge $LAUNCHER_DELAY ] && tame_launcher; }
     # v3.3: early pageouts at 30/60/120 s (GTA's loading is the memory peak), then every 5 min:
     # idle launcher/Social Club pages -> zram (~1.5-2 GB of RAM back to GTA)
-    for e in 30 60 120; do
+    # v4.7: not while GTA loads. GTA talks to the Social Club during loading; with its pages pushed
+    # to zram at 30/60 s it answered so slowly that GTA sat at the loading screen with ~0% CPU
+    # (3 of 5 launches on 2026-12-12 evening, audio buffer looping). First pageout at PAGEOUT_START.
+    for e in $PAGEOUT_START $((PAGEOUT_START + 60)); do
       [ $early -lt $e ] && [ $el -ge $e ] && { python3 -I /etc/gta-boost/pageout.py; early=$e; last300=$now; }
     done
-    [ $el -ge 120 ] && [ $((now - last300)) -ge 300 ] && { python3 -I /etc/gta-boost/pageout.py; last300=$now; }
+    [ $el -ge $PAGEOUT_START ] && [ $((now - last300)) -ge 300 ] && { python3 -I /etc/gta-boost/pageout.py; last300=$now; }
   elif [ $on = 1 ]; then
     armada-power gpu-auto >/dev/null 2>&1
     setgov schedutil
@@ -244,21 +317,24 @@ while true; do
     reserve_off
     prime_now=$PRIME_MAX_KHZ; big_now=$BIG_MAX_KHZ; tprev=()
     echo "max 100000" > "$LCG/cpu.max" 2>/dev/null
+    exit_up=$(cut -d. -f1 /proc/uptime); CLK=$(getconf CLK_TCK)
     sleep 20
     if ! pgrep -f '^[A-Za-z]:.*GTA5\.exe' >/dev/null; then
       clean_shm
       # v3.5: after a crash (launcher or GTA) in Game Mode the Rockstar Launcher/Social Club and
       # PlayGTAV stayed alive (2026-12-12: 17 processes, ~2 GB RAM + 6 GB swap for 1.5 h) and the
       # next launch stacked on top of them. GTA has been gone 20 s: end them; Proton then exits.
-      for p in $(pgrep -f '^(C:\\Program Files\\Rockstar Games\\|D:\\steamapps\\common\\Grand Theft Auto V\\PlayGTAV)'); do
-        kill -TERM "$p" 2>/dev/null
-      done
-      sleep 5
-      for p in $(pgrep -f '^(C:\\Program Files\\Rockstar Games\\|D:\\steamapps\\common\\Grand Theft Auto V\\PlayGTAV)'); do
-        kill -KILL "$p" 2>/dev/null
+      # v4.8: only processes that already existed when GTA exited: a new launch started within
+      # these 20 s (its launcher, Social Club, PlayGTAV) is never touched
+      for sig in TERM KILL; do
+        for p in $(pgrep -f '^(C:\\Program Files\\Rockstar Games\\|[A-Z]:\\.*Grand Theft Auto V\\PlayGTAV)'); do
+          st=$(awk '{print $22}' /proc/$p/stat 2>/dev/null) || continue
+          [ -n "$st" ] && [ $((st / CLK)) -le $exit_up ] && kill -$sig "$p" 2>/dev/null
+        done
+        [ $sig = TERM ] && sleep 5
       done
     fi
-    on=0
+    on=0; seen=0
   fi
   sleep 3
 done
