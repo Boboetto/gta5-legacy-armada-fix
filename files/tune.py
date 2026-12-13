@@ -5,7 +5,7 @@
 # 69.5 C safety step always stays. Anything invalid is silently ignored (defaults stay).
 import sys
 
-GPU_OK = {475, 550, 615}                       # MHz, stock max is 680: never above 615 here
+GPU_OK = {475, 550, 615, 680}                  # MHz, 680 = stock max
 def freqs(policy):
     try:
         return {int(x) for x in open(f'/sys/devices/system/cpu/cpufreq/{policy}/scaling_available_frequencies').read().split()}
@@ -13,6 +13,19 @@ def freqs(policy):
         return set()
 BIG_OK, PRIME_OK = freqs('policy3'), freqs('policy7')
 BIG_FLOOR, PRIME_FLOOR = 1171200, 1977600      # freq above 69.5 C may not exceed these
+
+
+# v5.3: temperature limit chosen by the user (70 default, at most 75 C). The last real step of a
+# curve must sit at LIMIT-0.5 C and everything above it at or below the safe floor.
+LIMIT = 70
+try:
+    for _l in open(sys.argv[1]):
+        _k, _, _v = _l.strip().partition('=')
+        if _k == 'TEMP_LIMIT' and 70 <= int(_v.strip().strip('"')) <= 75:
+            LIMIT = int(_v.strip().strip('"'))
+except (OSError, IndexError, ValueError):
+    pass
+SAFE = LIMIT * 1000 - 500
 
 
 def curve(text, ok, floor):
@@ -26,9 +39,9 @@ def curve(text, ok, floor):
     temps = [t for t, _ in steps]
     if not steps or temps != sorted(temps) or temps[-1] != 999999:
         return None
-    if any(not 55000 <= t <= 69500 for t in temps[:-1]) or steps[-1][1] > floor:
+    if any(not 55000 <= t <= SAFE for t in temps[:-1]) or steps[-1][1] > floor:
         return None
-    if 69500 not in temps:                     # keep the safety step
+    if SAFE not in temps:                      # keep the safety step
         return None
     return ' '.join(f'{t}:{f}' for t, f in steps)
 
@@ -42,7 +55,9 @@ for line in lines:
     k, _, v = line.strip().partition('=')
     v = v.strip().strip('"')
     try:
-        if k == 'GPU_MAX_MHZ' and int(v) in GPU_OK:
+        if k == 'TEMP_LIMIT' and 70 <= int(v) <= 75:
+            out.append(f'GPU_HOT={SAFE}')
+        elif k == 'GPU_MAX_MHZ' and int(v) in GPU_OK:
             out.append(f'GPU_MAX_MHZ={int(v)}')
         elif k == 'LOAD_GRACE' and 0 <= int(v) <= 600:
             out.append(f'LOAD_GRACE={int(v)}')
@@ -50,9 +65,31 @@ for line in lines:
             out.append(f'{k}={v}')
         elif k == 'PAGEOUT_START' and 60 <= int(v) <= 900:
             out.append(f'PAGEOUT_START={int(v)}')
-        elif k == 'BIG_MAX_KHZ' and int(v) in BIG_OK and int(v) <= 1651200:
+        # v5.3 memory keys (no clocks involved): free-memory reserve, kswapd watermark gap, swap
+        # eagerness, GTA's RAM protection, GPU buffer eviction while GTA runs
+        elif k == 'GTA_MINFREE' and 65536 <= int(v) <= 524288:
+            out.append(f'GTA_MINFREE={int(v)}')
+        elif k == 'GTA_WSF' and 10 <= int(v) <= 1000:
+            out.append(f'GTA_WSF={int(v)}')
+        elif k == 'GTA_SWAPPINESS' and 0 <= int(v) <= 200:
+            out.append(f'GTA_SWAPPINESS={int(v)}')
+        elif k == 'GAME_LOW_MB' and 6144 <= int(v) <= 10240:
+            out.append(f'GAME_LOW={int(v)}M')
+        elif k == 'EVICT_OFF' and v in ('0', '1'):
+            out.append(f'EVICT_OFF={v}')
+        # v5.4: frequency floors (never above the curves' safe floors), sensor choice, peak-hold time
+        elif k == 'PRIME_MIN_KHZ' and int(v) in PRIME_OK and int(v) <= PRIME_FLOOR:
+            out.append(f'PRIME_MIN_KHZ={int(v)}')
+        elif k == 'BIG_MIN_KHZ' and int(v) in BIG_OK and int(v) <= BIG_FLOOR:
+            out.append(f'BIG_MIN_KHZ={int(v)}')
+        elif k == 'CTL_AVG' and v in ('0', '1'):
+            out.append(f'CTL_AVG={v}')
+        elif k == 'HOLD_S' and 0 <= int(v) <= 30:
+            out.append(f'HOLD_S={int(v)}')
+        elif k == 'BIG_MAX_KHZ' and int(v) in BIG_OK and int(v) <= 2803200:   # stock max
             out.append(f'BIG_MAX_KHZ={int(v)}')
-        elif k == 'PRIME_MAX_KHZ' and int(v) in PRIME_OK and int(v) <= 2476800:
+        # v5.3: up to the prime core's stock maximum (2.96 GHz on 8 Gen 2: stock, not overclock)
+        elif k == 'PRIME_MAX_KHZ' and int(v) in PRIME_OK and int(v) <= 2956800:
             out.append(f'PRIME_MAX_KHZ={int(v)}')
         elif k == 'BIG_CURVE' and (c := curve(v, BIG_OK, BIG_FLOOR)):
             out.append(f'BIG_CURVE="{c}"')
