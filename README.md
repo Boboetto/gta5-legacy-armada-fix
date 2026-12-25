@@ -181,6 +181,10 @@ Fa partire **GTA V Legacy (Steam)** su ArmadaOS (testato su Retroid Pocket 6, 12
 Installazione (un comando, da Konsole in modalità desktop, dopo aver avviato GTA una volta da Steam):
 `curl -fsSL https://raw.githubusercontent.com/Boboetto/gta5-legacy-armada-fix/main/get.sh | bash`, poi riavvia. Disinstallazione: `./uninstall.sh`. Se Steam "verifica i file", rilancia `./install.sh`.
 
+## Credits
+
+Developed with the help of [Claude Code](https://claude.com/claude-code).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
